@@ -1,0 +1,110 @@
+{
+  "scope": "GPU smoke tests, four outputs each; these are functional checks, not performance rankings",
+  "unit_tests_passed": 30,
+  "cpu_test_app": "ap-9cPjtf21VSJhvbdEwQxhnq",
+  "gpu_apps": [
+    "ap-G2rWY5tYDi858rywjiywci",
+    "ap-aeP5IyuHN97LyXF1HvsQ1J"
+  ],
+  "results": [
+    {
+      "case": "all-seven",
+      "method": "Base",
+      "samples": 4,
+      "N": "",
+      "mode": "",
+      "total_model_nfe": 128,
+      "verifier_evaluations": 0,
+      "sampling_seconds": 0.5776569499999997,
+      "unique_valid_pass95": 1
+    },
+    {
+      "case": "all-seven",
+      "method": "BoN",
+      "samples": 4,
+      "N": "",
+      "mode": "",
+      "total_model_nfe": 2048,
+      "verifier_evaluations": 0,
+      "sampling_seconds": 1.0766389750000016,
+      "unique_valid_pass95": 2
+    },
+    {
+      "case": "all-seven",
+      "method": "VGR",
+      "samples": 4,
+      "N": "",
+      "mode": "",
+      "total_model_nfe": 128,
+      "verifier_evaluations": 804,
+      "sampling_seconds": 3.94511679,
+      "unique_valid_pass95": 0
+    },
+    {
+      "case": "all-seven",
+      "method": "VGB",
+      "samples": 4,
+      "N": "",
+      "mode": "",
+      "total_model_nfe": 1816,
+      "verifier_evaluations": 35996,
+      "sampling_seconds": 6.218799792999995,
+      "unique_valid_pass95": 3
+    },
+    {
+      "case": "all-seven",
+      "method": "VGB-Momentum",
+      "samples": 4,
+      "N": "",
+      "mode": "",
+      "total_model_nfe": 1449,
+      "verifier_evaluations": 27154,
+      "sampling_seconds": 5.667745785000001,
+      "unique_valid_pass95": 3
+    },
+    {
+      "case": "all-seven",
+      "method": "ReMDM",
+      "samples": 4,
+      "N": 1,
+      "mode": "rescale",
+      "total_model_nfe": 128,
+      "verifier_evaluations": 0,
+      "sampling_seconds": 0.46462187200000926,
+      "unique_valid_pass95": 0
+    },
+    {
+      "case": "all-seven",
+      "method": "Two-Temperatures",
+      "samples": 4,
+      "N": 1,
+      "mode": "tlc",
+      "total_model_nfe": 128,
+      "verifier_evaluations": 0,
+      "sampling_seconds": 0.7807441840000138,
+      "unique_valid_pass95": 0
+    },
+    {
+      "case": "tct-best-of-two",
+      "method": "ReMDM",
+      "samples": 4,
+      "N": 2,
+      "mode": "rescale",
+      "total_model_nfe": 256,
+      "verifier_evaluations": 0,
+      "sampling_seconds": 0.4825830870000001,
+      "unique_valid_pass95": 0
+    },
+    {
+      "case": "tct-best-of-two",
+      "method": "Two-Temperatures",
+      "samples": 4,
+      "N": 2,
+      "mode": "tct",
+      "total_model_nfe": 38,
+      "verifier_evaluations": 0,
+      "sampling_seconds": 0.35583248300000037,
+      "unique_valid_pass95": 0
+    }
+  ]
+}

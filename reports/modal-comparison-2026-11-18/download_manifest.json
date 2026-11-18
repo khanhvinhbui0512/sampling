@@ -1,0 +1,241 @@
+{
+  "downloaded_at_utc": "2026-11-18T01:13:27.579961+00:00",
+  "volume": "sampling-data",
+  "remote_files_unchanged_during_download": true,
+  "files": [
+    {
+      "path": "outputs/diversity-seed0/temperature.metrics.json",
+      "size": 1042,
+      "type": "1",
+      "mtime": 1794926501,
+      "volume": "sampling-data",
+      "local_path": "raw/diversity-seed0/temperature.metrics.json",
+      "sha256": "221ccab662d88de4c4da4bf36fc4a94019f864e4c6f22a706ed0d5acd96f2306"
+    },
+    {
+      "path": "outputs/new-seed0/two_temperatures.metrics.json",
+      "size": 1134,
+      "type": "1",
+      "mtime": 1794925538,
+      "volume": "sampling-data",
+      "local_path": "raw/new-seed0/two_temperatures.metrics.json",
+      "sha256": "e0cec11c7ab5e4063bb03632e44b8cce9b14f3e5c3424d572eacbe01dce4373c"
+    },
+    {
+      "path": "outputs/new-seed0/remdm.metrics.json",
+      "size": 1139,
+      "type": "1",
+      "mtime": 1794924819,
+      "volume": "sampling-data",
+      "local_path": "raw/new-seed0/remdm.metrics.json",
+      "sha256": "7b94e6da6be13c761f9cf6c70ee1fc743a4603fded3e911fda9241c09c6ca590"
+    },
+    {
+      "path": "outputs/diversity-seed0/bon_mmr.metrics.json",
+      "size": 1190,
+      "type": "1",
+      "mtime": 1794929425,
+      "volume": "sampling-data",
+      "local_path": "raw/diversity-seed0/bon_mmr.metrics.json",
+      "sha256": "2e5fbcc56303e21cbe10c72581bc3b4aadcd626cc09d754e87e62f3cd85e8903"
+    },
+    {
+      "path": "outputs/diversity-seed0/vgr_swr.metrics.json",
+      "size": 1208,
+      "type": "1",
+      "mtime": 1794928746,
+      "volume": "sampling-data",
+      "local_path": "raw/diversity-seed0/vgr_swr.metrics.json",
+      "sha256": "c224f96ee508b0b6026024abadb61b5c61cdfa0e66333ae8cd2c5a43543907b2"
+    },
+    {
+      "path": "outputs/modal/base.log",
+      "size": 3022,
+      "type": "1",
+      "mtime": 1794896088,
+      "volume": "sampling-data",
+      "local_path": "raw/modal/base.log",
+      "sha256": "b1adf5334bdb90b03ace8303ab170d7adae871f67ae9b4001fa926a4b052581b"
+    },
+    {
+      "path": "outputs/modal/vgr.log",
+      "size": 3361,
+      "type": "1",
+      "mtime": 1794898968,
+      "volume": "sampling-data",
+      "local_path": "raw/modal/vgr.log",
+      "sha256": "d40fe9dde9a751590407475484856a15e8f59aa67bd4810f7dae4c692fdee029"
+    },
+    {
+      "path": "outputs/diversity-seed0/temperature.log",
+      "size": 3454,
+      "type": "1",
+      "mtime": 1794926502,
+      "volume": "sampling-data",
+      "local_path": "raw/diversity-seed0/temperature.log",
+      "sha256": "684cfea775e1d78550bd87c093d4290a5b5ecaef4b6b9015fd96672fd51d13c2"
+    },
+    {
+      "path": "outputs/diversity-seed0/vgr_swr.log",
+      "size": 3875,
+      "type": "1",
+      "mtime": 1794928747,
+      "volume": "sampling-data",
+      "local_path": "raw/diversity-seed0/vgr_swr.log",
+      "sha256": "53ae417858d4432c8c58ef43a3b5ee3465c9ddc804644b5a10e37ee5f9175351"
+    },
+    {
+      "path": "outputs/modal/bon.log",
+      "size": 32651,
+      "type": "1",
+      "mtime": 1794896747,
+      "volume": "sampling-data",
+      "local_path": "raw/modal/bon.log",
+      "sha256": "570c46d1ca5a7296e46b6ce1871149664c29462081053657883cf481b79f9dc8"
+    },
+    {
+      "path": "outputs/new-seed0/remdm.log",
+      "size": 33785,
+      "type": "1",
+      "mtime": 1794924820,
+      "volume": "sampling-data",
+      "local_path": "raw/new-seed0/remdm.log",
+      "sha256": "472b4fbaff3af8d87d18a4a9199634fb98cd57b5b17851a90dd834e0a6b32c3d"
+    },
+    {
+      "path": "outputs/diversity-seed0/bon_mmr.log",
+      "size": 34682,
+      "type": "1",
+      "mtime": 1794929426,
+      "volume": "sampling-data",
+      "local_path": "raw/diversity-seed0/bon_mmr.log",
+      "sha256": "0530c8bd2055ab27d7f7258be41f8f2246fcb906f3c37462639aa5421cbd6143"
+    },
+    {
+      "path": "outputs/new-seed0/two_temperatures.log",
+      "size": 38426,
+      "type": "1",
+      "mtime": 1794925539,
+      "volume": "sampling-data",
+      "local_path": "raw/new-seed0/two_temperatures.log",
+      "sha256": "f4caa5d0984900507d55d0d89c9c0a0b1c11bd041bdca386f020226a77a52e1c"
+    },
+    {
+      "path": "outputs/diversity-seed0/bon_mmr.archive.json",
+      "size": 55267,
+      "type": "1",
+      "mtime": 1794929423,
+      "volume": "sampling-data",
+      "local_path": "raw/diversity-seed0/bon_mmr.archive.json",
+      "sha256": "e71f28ba76d49ac834d42c5ee0ca37529cc90ecffaeaf726468d7bc0806bece3"
+    },
+    {
+      "path": "outputs/modal/vgb.log",
+      "size": 95375,
+      "type": "1",
+      "mtime": 1794902777,
+      "volume": "sampling-data",
+      "local_path": "raw/modal/vgb.log",
+      "sha256": "dceefc0b1bb4fdfb85a31c01c3447dd989b7ad29ba32491a075f1395140eaf44"
+    },
+    {
+      "path": "outputs/modal/vgb_momentum.log",
+      "size": 105023,
+      "type": "1",
+      "mtime": 1794905304,
+      "volume": "sampling-data",
+      "local_path": "raw/modal/vgb_momentum.log",
+      "sha256": "a248557b51644477b3566029df93f541fa8cbb8509da87cce52f4f3da5e27bab"
+    },
+    {
+      "path": "outputs/modal/base.jsonl",
+      "size": 3783634,
+      "type": "1",
+      "mtime": 1794896086,
+      "volume": "sampling-data",
+      "local_path": "raw/modal/base.jsonl",
+      "sha256": "cbc9126a9dc5f1e91bbf5da3b6c430903a3f87ee886d392afba4cabd3c65b8b3"
+    },
+    {
+      "path": "outputs/modal/bon.jsonl",
+      "size": 3996127,
+      "type": "1",
+      "mtime": 1794896744,
+      "volume": "sampling-data",
+      "local_path": "raw/modal/bon.jsonl",
+      "sha256": "64082fb49f5e72b56ae588decb86647e488b659ee18a30fcea811116a71c2f2e"
+    },
+    {
+      "path": "outputs/modal/vgr.jsonl",
+      "size": 4969581,
+      "type": "1",
+      "mtime": 1794898965,
+      "volume": "sampling-data",
+      "local_path": "raw/modal/vgr.jsonl",
+      "sha256": "9ea9bc1f7baedf015bde0a5012195ca68e720c3fcf6a35ecb83ca823d4a25f34"
+    },
+    {
+      "path": "outputs/diversity-seed0/vgr_swr.jsonl",
+      "size": 5073444,
+      "type": "1",
+      "mtime": 1794928745,
+      "volume": "sampling-data",
+      "local_path": "raw/diversity-seed0/vgr_swr.jsonl",
+      "sha256": "8164f57aa4cf40e1e1a6b59e8a348d2ca5f9e3ad53fa18c516933f9ab90a89ce"
+    },
+    {
+      "path": "outputs/modal/vgb.jsonl",
+      "size": 5617809,
+      "type": "1",
+      "mtime": 1794902775,
+      "volume": "sampling-data",
+      "local_path": "raw/modal/vgb.jsonl",
+      "sha256": "2b6b989ae04145ea449a52c6730385de55b9e57295c3e32669f15c1e008e2f2a"
+    },
+    {
+      "path": "outputs/diversity-seed0/temperature.jsonl",
+      "size": 5714268,
+      "type": "1",
+      "mtime": 1794926499,
+      "volume": "sampling-data",
+      "local_path": "raw/diversity-seed0/temperature.jsonl",
+      "sha256": "2ce27cc93f09348e96191d098ac5adc23575a7a946dea35e3d0b0c9f18d0f998"
+    },
+    {
+      "path": "outputs/new-seed0/remdm.jsonl",
+      "size": 5852024,
+      "type": "1",
+      "mtime": 1794924818,
+      "volume": "sampling-data",
+      "local_path": "raw/new-seed0/remdm.jsonl",
+      "sha256": "61acc8e9ef49e5dddfa25dd2dd1d12b6f23983a76b35eaa8383030ff08a21b53"
+    },
+    {
+      "path": "outputs/new-seed0/two_temperatures.jsonl",
+      "size": 5964160,
+      "type": "1",
+      "mtime": 1794925537,
+      "volume": "sampling-data",
+      "local_path": "raw/new-seed0/two_temperatures.jsonl",
+      "sha256": "350ec7e9c149985ac9870dd1625685829ca392d2c9319047da77d89f209e703e"
+    },
+    {
+      "path": "outputs/diversity-seed0/bon_mmr.jsonl",
+      "size": 7458855,
+      "type": "1",
+      "mtime": 1794929423,
+      "volume": "sampling-data",
+      "local_path": "raw/diversity-seed0/bon_mmr.jsonl",
+      "sha256": "a3652d1dcfee59412ff6e1ee716463ae7f1d8fca7b778aacdfbbdaac90c09bbf"
+    },
+    {
+      "path": "outputs/modal/vgb_momentum.jsonl",
+      "size": 7693816,
+      "type": "1",
+      "mtime": 1794905301,
+      "volume": "sampling-data",
+      "local_path": "raw/modal/vgb_momentum.jsonl",
+      "sha256": "d4268c52168bc8230e47c564faf4b3ec4225ab3858837861ec8edf9db60d57f5"
+    }
+  ]
+}

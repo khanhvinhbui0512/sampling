@@ -1,0 +1,6 @@
+
+Base inference:   0%|          | 0/1 [00:00<?, ?it/s]
+Base inference: 100%|██████████| 1/1 [00:00<00:00,  2.04it/s]
+Base inference: 100%|██████████| 1/1 [00:00<00:00,  2.04it/s]
+14:37:55 | INFO | wrote 4 rows to /mnt/data2/vinhbk/sampling-25000/outputs/diversity-smoke/base.jsonl
+14:37:57 | INFO | metrics {"algorithm": "Base", "backward_mean": 0.0, "constraint_violation_ratio": 0.0, "forced_ratio": 0.0, "forward_mean": 31.0, "invalid": 0, "nfe_mean": 31.0, "nfe_median": 31.0, "novel_ratio_of_valid": 0.5, "novel_valid": 2, "num_samples": 4, "pass95": 0.25, "qed_mean": 0.46796916752892637, "qed_median": 0.47305962765557663, "raw_nfe": 31.0, "reward_mean": 0.25, "reward_median": 0.0, "reward_mode": "quantile_indicator", "reward_threshold": 0.5614854131280362, "sampling_seconds": 0.4912328989999999, "seed": 0, "steps_mean": 32.0, "steps_median": 32.0, "switch_down_mean": 0.0, "switch_up_mean": 0.0, "total_model_nfe": 124.0, "unique_ratio_of_valid": 1.0, "unique_valid": 4, "unique_valid_pass95": 1, "valid": 4, "valid_ratio": 1.0, "verifier_evaluations": 0}

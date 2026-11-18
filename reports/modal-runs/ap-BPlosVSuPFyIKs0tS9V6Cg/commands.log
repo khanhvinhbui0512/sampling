@@ -1,0 +1,5 @@
+2026-11-17 13:13:59+07:00 Running:
+2026-11-17 13:14:50+07:00 Running: /usr/local/bin/python src/qm9/inference.py --config config-25000/qm9/qm9_inference.yaml --algorithm BoN --output /mnt/data2/vinhbk/sampling-25000/outputs/modal/bon.jsonl
+2026-11-17 13:25:48+07:00 Running:
+2026-11-17 14:02:49+07:00 Running: 
+2026-11-17 15:06:25+07:00 Running: /usr/local/bin/python src/qm9/inference.py --config config-25000/qm9/qm9_inference.yaml --algorithm VGB-Momentum --output /mnt/data2/vinhbk/sampling-25000/outputs/modal/vgb_momentum.jsonl

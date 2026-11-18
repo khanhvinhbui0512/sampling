@@ -1,6 +1,8 @@
 #!/usr/bin/env python
 import argparse
 import inspect
+import json
+import math
 import os
 import time
 
@@ -9,13 +11,19 @@ from tqdm.auto import tqdm
 from src.algorithms.algorithm_utils import force_complete
 from src.algorithms.config import (
     ALGORITHMS,
+    DIFFUSION_BASELINES,
+    VGR_ALGORITHMS,
     apply_budget_overrides,
     algorithm_slug,
     cars_config,
+    bon_mmr_config,
+    diffusion_baseline_config,
     value_guidance_config,
     value_guidance_section,
 )
 from src.algorithms.cars import sample_cars
+from src.algorithms.diffusion_baselines import sample_remdm, sample_temperature, sample_two_temperatures
+from src.algorithms.diversity import MoleculeArchive
 from src.algorithms.vgb import sample_vgb
 from src.algorithms.vgb_momentum import sample_vgb_momentum
 from src.algorithms.vgr import sample_vgr
@@ -134,6 +142,10 @@ def base_sample(task_module, harness, example, config):
     generation_cfg.pop("batch_size", None)
     prompt = task_module.make_prompt(example)
     state_rollout = bool(generation_cfg.pop("state_rollout", False))
+    if hasattr(harness, "generate_batch_with_stats") and not state_rollout:
+        generation_cfg.setdefault("max_new_tokens", task_module.default_length(example))
+        sample = _generate_proposals(harness, [prompt], generation_cfg)[0]
+        return sample["output"], sample["state"], sample["stats"]
     if hasattr(harness, "generate") and not state_rollout:
         generation_cfg.setdefault("max_new_tokens", task_module.default_length(example))
         text = harness.generate(prompt, **_generation_kwargs(harness.generate, generation_cfg))
@@ -154,11 +166,20 @@ def _generation_kwargs(fn, generation_cfg):
     return {key: value for key, value in generation_cfg.items() if key in signature.parameters}
 
 
+def _generate_proposals(harness, prompts, generation):
+    if hasattr(harness, "generate_batch_with_stats"):
+        return harness.generate_batch_with_stats(
+            prompts, **_generation_kwargs(harness.generate_batch_with_stats, generation)
+        )
+    outputs = harness.generate_batch(prompts, **_generation_kwargs(harness.generate_batch, generation))
+    return [{"output": text, "state": None, "stats": _base_stats(generation)} for text in outputs]
+
+
 def run_base(task_module, harness, examples, config, rank=0):
     generation_cfg = dict(config.get("generation", {}))
     batch_size = max(1, int(generation_cfg.pop("batch_size", 1)))
     state_rollout = bool(generation_cfg.pop("state_rollout", False))
-    if hasattr(harness, "generate_batch") and not state_rollout and batch_size > 1:
+    if (hasattr(harness, "generate_batch") or hasattr(harness, "generate_batch_with_stats")) and not state_rollout and batch_size > 1:
         rows = []
         starts = range(0, len(examples), batch_size)
         iterator = tqdm(starts, desc="Base inference", total=(len(examples) + batch_size - 1) // batch_size) if rank == 0 else starts
@@ -168,10 +189,9 @@ def run_base(task_module, harness, examples, config, rank=0):
             generation_args = dict(generation_cfg)
             if "max_new_tokens" not in generation_args:
                 generation_args["max_new_tokens"] = max(task_module.default_length(example) for example in batch)
-            outputs = harness.generate_batch(prompts, **_generation_kwargs(harness.generate_batch, generation_args))
-            stats = _base_stats(generation_cfg)
-            for example, text in zip(batch, outputs):
-                rows.append(build_row(task_module, example, harness, text, None, dict(stats)))
+            samples = _generate_proposals(harness, prompts, generation_args)
+            for example, sample in zip(batch, samples):
+                rows.append(build_row(task_module, example, harness, sample["output"], sample["state"], sample["stats"]))
         return rows
 
     if hasattr(task_module, "initial_state") and (state_rollout or not hasattr(harness, "generate")):
@@ -211,15 +231,14 @@ def run_bon(task_module, harness, examples, config, rank=0):
 
     best_rows = [None for _ in examples]
     nfe_totals = [0 for _ in examples]
+    step_totals = [0 for _ in examples]
 
     def keep_best(example_idx, row):
         best_row = best_rows[example_idx]
         if best_row is None or float(row.get("reward", 0.0)) > float(best_row.get("reward", 0.0)):
             best_rows[example_idx] = row
 
-    if hasattr(harness, "generate_batch") and not state_rollout:
-        candidate_nfe = _base_nfe(generation_cfg)
-        candidate_stats = _base_stats(generation_cfg)
+    if (hasattr(harness, "generate_batch") or hasattr(harness, "generate_batch_with_stats")) and not state_rollout:
         total = len(examples) * n
         starts = range(0, total, batch_size)
         iterator = tqdm(starts, desc="BoN inference", total=(total + batch_size - 1) // batch_size) if rank == 0 else starts
@@ -230,10 +249,11 @@ def run_bon(task_module, harness, examples, config, rank=0):
             generation_args = dict(generation_cfg)
             if "max_new_tokens" not in generation_args:
                 generation_args["max_new_tokens"] = max(task_module.default_length(example) for _, example in indexed)
-            outputs = harness.generate_batch(prompts, **_generation_kwargs(harness.generate_batch, generation_args))
-            for (example_idx, example), text in zip(indexed, outputs):
-                nfe_totals[example_idx] += candidate_nfe
-                keep_best(example_idx, build_row(task_module, example, harness, text, None, dict(candidate_stats)))
+            samples = _generate_proposals(harness, prompts, generation_args)
+            for (example_idx, example), sample in zip(indexed, samples):
+                nfe_totals[example_idx] += int(sample["stats"]["nfe"])
+                step_totals[example_idx] += int(sample["stats"].get("steps", sample["stats"]["nfe"]))
+                keep_best(example_idx, build_row(task_module, example, harness, sample["output"], sample["state"], sample["stats"]))
     elif hasattr(task_module, "initial_state"):
         grouped = {}
         for example_idx, example in enumerate(examples):
@@ -257,6 +277,7 @@ def run_bon(task_module, harness, examples, config, rank=0):
                     text = task_module.decode_state(state, harness)
                     count = int(count)
                     nfe_totals[example_idx] += count
+                    step_totals[example_idx] += count
                     keep_best(
                         example_idx,
                         build_row(
@@ -278,6 +299,7 @@ def run_bon(task_module, harness, examples, config, rank=0):
             for _ in range(n):
                 text, state, stats = base_sample(task_module, harness, example, config)
                 nfe_totals[example_idx] += int(stats.get("nfe", 1))
+                step_totals[example_idx] += int(stats.get("steps", stats.get("nfe", 1)))
                 keep_best(example_idx, build_row(task_module, example, harness, text, state, stats))
 
     rows = []
@@ -290,8 +312,83 @@ def run_bon(task_module, harness, examples, config, rank=0):
         row["stats"].setdefault("backward", 0)
         row["stats"].setdefault("forced", 0)
         row["stats"]["bon_candidates"] = n
+        row["stats"]["steps"] = step_totals[example_idx]
         rows.append(row)
     return rows
+
+
+def run_bon_mmr(task_module, harness, examples, config, rank=0):
+    cfg = bon_mmr_config(config)
+    archive = MoleculeArchive(cfg["mmr_lambda"], cfg["archive_size"],
+                              cfg["fingerprint_radius"], cfg["fingerprint_bits"])
+    counters = ("nfe", "forward", "backward", "steps", "forced")
+    rows = []
+    owners_per_batch = max(1, cfg["batch_size"] // cfg["N"])
+    starts = range(0, len(examples), owners_per_batch)
+    if rank == 0:
+        starts = tqdm(starts, desc="BoN-MMR inference")
+    for start in starts:
+        owners = examples[start:start + owners_per_batch]
+        pools = [[] for _ in owners]
+        total = len(owners) * cfg["N"]
+        for offset in range(0, total, cfg["batch_size"]):
+            indices = [idx // cfg["N"] for idx in range(offset, min(offset + cfg["batch_size"], total))]
+            batch = [owners[idx] for idx in indices]
+            generation = {"steps": cfg["steps"], "temperature": cfg["temperature"],
+                          "max_new_tokens": max(task_module.default_length(e) for e in batch)}
+            samples = _generate_proposals(harness, [task_module.make_prompt(e) for e in batch], generation)
+            if len(samples) != len(batch):
+                raise RuntimeError("The proposal generator returned the wrong candidate count")
+            for idx, example, sample in zip(indices, batch, samples):
+                pools[idx].append(build_row(task_module, example, harness, sample["output"], sample["state"], sample["stats"]))
+        # Update the archive in output order, including between owners in the same GPU batch.
+        for pool in pools:
+            selected = archive.select(pool)
+            for key in counters:
+                selected["stats"][key] = sum(int(row["stats"].get(key, 0)) for row in pool)
+            selected["stats"]["sampler_candidates"] = cfg["N"]
+            selected["stats"]["candidate_budget_failures"] = sum(int(row["stats"].get("budget_exhausted", False)) for row in pool)
+            selected["sampler"] = "BoN-MMR"
+            rows.append(selected)
+    return rows
+
+
+def run_diffusion_baseline(task_module, harness, examples, config, algorithm, rank=0):
+    """Generate proposals, optionally select best-of-N, and charge every proposal."""
+    cfg = diffusion_baseline_config(config, algorithm)
+    sampler = {"ReMDM": sample_remdm, "Two-Temperatures": sample_two_temperatures,
+               "Temperature": sample_temperature}[algorithm]
+    best_rows = [None] * len(examples)
+    counters = ("nfe", "forward", "backward", "steps", "forced",
+                "unmasked_tokens", "remasked_tokens")
+    totals = [{key: 0 for key in counters} for _ in examples]
+    failures = [0] * len(examples)
+    by_length = {}
+    for idx, example in enumerate(examples):
+        by_length.setdefault(task_module.default_length(example), []).extend(
+            [(idx, example)] * cfg["N"]
+        )
+    for group in by_length.values():
+        starts = range(0, len(group), cfg["batch_size"])
+        if rank == 0:
+            starts = tqdm(starts, desc=f"{algorithm} inference")
+        for start in starts:
+            batch = group[start:start + cfg["batch_size"]]
+            samples = sampler(harness, task_module, [example for _, example in batch], cfg)
+            for (idx, example), sample in zip(batch, samples):
+                row = build_row(task_module, example, harness, sample["output"], sample["state"], sample["stats"])
+                for key in counters:
+                    totals[idx][key] += int(sample["stats"].get(key, 0))
+                failures[idx] += int(sample["stats"].get("budget_exhausted", False))
+                best = best_rows[idx]
+                if best is None or row["reward"] > best["reward"]:
+                    best_rows[idx] = row
+    for idx, row in enumerate(best_rows):
+        row["stats"].update(totals[idx])
+        row["stats"]["sampler_candidates"] = cfg["N"]
+        row["stats"]["candidate_budget_failures"] = failures[idx]
+        row["sampler"] = algorithm
+    return best_rows
 
 
 def run_cars(task_module, harness, examples, config, rank=0):
@@ -322,7 +419,7 @@ def run_value_guided(
     cfg["progress"] = rank == 0
     cfg["progress_desc"] = f"{algorithm} inference"
     rows = []
-    if algorithm == "VGR":
+    if algorithm in VGR_ALGORITHMS:
         sampling_fn = sample_vgr
     elif algorithm == "VGB":
         sampling_fn = sample_vgb
@@ -407,12 +504,68 @@ def main(args: argparse.Namespace):
     task_name = str(config.get("task", args.task)).lower()
     if task_name != "qm9":
         raise ValueError("This entry point supports only the qm9 task.")
+    if args.seed is not None:
+        config["seed"] = args.seed
+    if args.steps is not None:
+        if args.steps <= 0:
+            raise ValueError("--steps must be positive")
+        if args.algorithm not in DIFFUSION_BASELINES | {"Base", "BoN", "BoN-MMR"}:
+            raise ValueError("--steps applies to the diffusion proposal samplers and BoN methods")
+        config.setdefault("generation", {})["steps"] = args.steps
+        if args.algorithm in DIFFUSION_BASELINES:
+            config.setdefault("algorithms", {}).setdefault(args.algorithm, {})["steps"] = args.steps
+        elif args.algorithm == "BoN-MMR":
+            config.setdefault("algorithms", {}).setdefault(args.algorithm, {})["steps"] = args.steps
+    if args.token_temperature is not None:
+        if not math.isfinite(args.token_temperature) or args.token_temperature < 0:
+            raise ValueError("--token-temperature must be finite and nonnegative")
+        if args.algorithm in DIFFUSION_BASELINES:
+            key = "token_temperature" if args.algorithm == "Two-Temperatures" else "temperature"
+            config.setdefault("algorithms", {}).setdefault(args.algorithm, {})[key] = args.token_temperature
+        elif args.algorithm in {"Base", "BoN"}:
+            config.setdefault("generation", {})["temperature"] = args.token_temperature
+        elif args.algorithm in {"BoN-MMR", "CARS", "VGR-SWR"}:
+            config.setdefault("algorithms", {}).setdefault(args.algorithm, {})["temperature"] = args.token_temperature
+        else:
+            value_guidance_section(config)["temperature"] = args.token_temperature
+    if args.mmr_lambda is not None or args.archive_size is not None:
+        if args.algorithm != "BoN-MMR":
+            raise ValueError("MMR options require --algorithm BoN-MMR")
+        section = config.setdefault("algorithms", {}).setdefault(args.algorithm, {})
+        if args.mmr_lambda is not None:
+            section["mmr_lambda"] = args.mmr_lambda
+        if args.archive_size is not None:
+            section["archive_size"] = args.archive_size
+    if args.position_temperature is not None or args.two_temperatures_mode is not None:
+        if args.algorithm != "Two-Temperatures":
+            raise ValueError("Position temperature and TLC/TCT mode require Two-Temperatures")
+        section = config.setdefault("algorithms", {}).setdefault(args.algorithm, {})
+        if args.position_temperature is not None:
+            section["position_temperature"] = args.position_temperature
+        if args.two_temperatures_mode is not None:
+            section["mode"] = args.two_temperatures_mode
+    if args.remdm_eta is not None or args.remdm_schedule is not None:
+        if args.algorithm != "ReMDM":
+            raise ValueError("ReMDM options require --algorithm ReMDM")
+        section = config.setdefault("algorithms", {}).setdefault(args.algorithm, {})
+        if args.remdm_eta is not None:
+            section["eta"] = args.remdm_eta
+        if args.remdm_schedule is not None:
+            section["schedule"] = args.remdm_schedule
     if args.count is not None:
         config.setdefault("data", {})["count"] = int(args.count)
     value_guidance_cfg = value_guidance_section(config)
     apply_budget_overrides(config,args.algorithm,n=args.N,max_steps_multiplier=args.max_steps_multiplier,)
+    if args.algorithm in DIFFUSION_BASELINES:
+        diffusion_baseline_config(config, args.algorithm)  # Validate before loading weights.
+    elif args.algorithm == "BoN-MMR":
+        bon_mmr_config(config)
     if args.K is not None:
         value_guidance_cfg["K"] = args.K if str(args.K).lower() == "all" else int(args.K)
+        if args.algorithm == "VGR-SWR":
+            config.setdefault("algorithms", {}).setdefault(args.algorithm, {})["K"] = value_guidance_cfg["K"]
+    if args.algorithm == "VGR-SWR":
+        value_guidance_config(config, args.algorithm)
     if args.output is not None:
         config["output"] = args.output
     if args.verifier is not None:
@@ -426,6 +579,8 @@ def main(args: argparse.Namespace):
 
     device = args.device or dist_info.get("device")
     try:
+        if args.algorithm == "BoN-MMR" and dist_info.get("distributed"):
+            raise ValueError("BoN-MMR requires one process so the archive is global to the run")
         examples = load_examples(task_module, config)
         count = config.get("data", {}).get("count")
         if count is not None and int(count) >= 0:
@@ -441,12 +596,18 @@ def main(args: argparse.Namespace):
         harness = load_qm9_harness(device=device, **model_config)
 
         rank = int(dist_info["rank"])
+        verifier = None
+        sampling_started = time.perf_counter()
         if args.algorithm == "Base":
             rows = run_base(task_module, harness, examples, config, rank=rank)
         elif args.algorithm == "BoN":
             rows = run_bon(task_module, harness, examples, config, rank=rank)
+        elif args.algorithm == "BoN-MMR":
+            rows = run_bon_mmr(task_module, harness, examples, config, rank=rank)
         elif args.algorithm == "CARS":
             rows = run_cars(task_module, harness, examples, config, rank=rank)
+        elif args.algorithm in DIFFUSION_BASELINES:
+            rows = run_diffusion_baseline(task_module, harness, examples, config, args.algorithm, rank=rank)
         else:
             from verifier import load as load_qm9_verifier
 
@@ -457,17 +618,40 @@ def main(args: argparse.Namespace):
                     checkpoint = repo_root() / checkpoint
                 verifier_config["checkpoint"] = str(checkpoint)
             verifier = load_qm9_verifier(harness=harness, device=device, **verifier_config)
+            sampling_started = time.perf_counter()
             rows = run_value_guided(task_module, harness, verifier, examples, config, args.algorithm, rank=rank)
 
+        work = gather_objects({
+            "sampling_seconds": time.perf_counter() - sampling_started,
+            "verifier_evaluations": getattr(verifier, "num_state_evaluations", 0),
+        }, dist_info)
         output = resolve_output(config, task_name, args.algorithm, args.stage)
         rows = collect_rows(rows, output, dist_info)
         if int(dist_info["rank"]) != 0:
             return
         if output:
             logger.info("wrote %d rows to %s", len(rows), output)
+            if args.algorithm == "BoN-MMR":
+                archive = sorted({row["canonical_smiles"] for row in rows if row.get("valid") and row.get("pass95")})
+                Path(output).with_suffix(".archive.json").write_text(json.dumps({"canonical_smiles": archive}, indent=2) + "\n")
 
         metrics = task_module.metrics(rows)
         metrics = add_nfe_metrics(metrics, rows)
+        metrics["algorithm"] = args.algorithm
+        metrics["seed"] = seed
+        metrics["sampling_seconds"] = max(item["sampling_seconds"] for item in work)
+        metrics["verifier_evaluations"] = sum(item["verifier_evaluations"] for item in work)
+        metrics["total_model_nfe"] = sum(float(row.get("stats", {}).get("nfe", 0)) for row in rows)
+        if args.algorithm in DIFFUSION_BASELINES:
+            metrics["sampler_config"] = diffusion_baseline_config(config, args.algorithm)
+        elif args.algorithm == "BoN-MMR":
+            metrics["sampler_config"] = bon_mmr_config(config)
+            metrics["archive_duplicates_selected"] = sum(int(row["selection"]["archive_duplicate"]) for row in rows)
+            metrics["archive_unique_size"] = len({row["canonical_smiles"] for row in rows if row.get("valid") and row.get("pass95")})
+        elif args.algorithm == "VGR-SWR":
+            metrics["sampler_config"] = value_guidance_config(config, args.algorithm)
+            metrics["candidate_proposals"] = sum(row["stats"].get("candidate_proposals", 0) for row in rows)
+            metrics["candidate_duplicates"] = sum(row["stats"].get("candidate_duplicates", 0) for row in rows)
         log_metrics(metrics, logger)
     finally:
         cleanup_distributed(dist_info)
@@ -481,7 +665,16 @@ if __name__ == "__main__":
     parser.add_argument("--algorithm", default="Base", choices=sorted(ALGORITHMS))
     parser.add_argument("--device", default=None)
     parser.add_argument("--count", type=int, default=None)
-    parser.add_argument("--N", type=int, default=None, help="BoN candidate count or CARS/VGB step budget multiplier.")
+    parser.add_argument("--N", type=int, default=None, help="BoN/new-baseline candidate count or CARS/VGB budget multiplier.")
+    parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--steps", type=int, default=None, help="Diffusion steps / TLC-TCT forward-pass cap.")
+    parser.add_argument("--token-temperature", type=float, default=None)
+    parser.add_argument("--position-temperature", type=float, default=None)
+    parser.add_argument("--mmr-lambda", type=float, default=None)
+    parser.add_argument("--archive-size", type=int, default=None, help="Fingerprint archive capacity; 0 keeps all. Canonical memory is unbounded.")
+    parser.add_argument("--two-temperatures-mode", choices=["tlc", "tct"], default=None)
+    parser.add_argument("--remdm-eta", type=float, default=None)
+    parser.add_argument("--remdm-schedule", choices=["rescale", "cap"], default=None)
     parser.add_argument("--K", default=None)
     parser.add_argument("--max-steps-multiplier", type=int, default=None, help="Set the CARS/VGB step budget multiplier directly.")
     parser.add_argument("--output", default=None)

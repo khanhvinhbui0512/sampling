@@ -1,0 +1,126 @@
+{
+  "reward_threshold": 0.5614854131280362,
+  "cost_scope": "Completed output prefix using logged model NFE; excludes verifier and GPU-time costs",
+  "results": [
+    {
+      "method": "base",
+      "full_num_samples": 4,
+      "full_model_nfe": 124.0,
+      "full_unique_valid_pass95": 1,
+      "budget_model_nfe": 124.0,
+      "used_model_nfe": 124.0,
+      "num_samples": 4,
+      "valid": 4,
+      "pass95_count": 1,
+      "unique_valid_pass95": 1
+    },
+    {
+      "method": "bon",
+      "full_num_samples": 4,
+      "full_model_nfe": 384.0,
+      "full_unique_valid_pass95": 2,
+      "budget_model_nfe": 124.0,
+      "used_model_nfe": 96.0,
+      "num_samples": 1,
+      "valid": 1,
+      "pass95_count": 0,
+      "unique_valid_pass95": 0
+    },
+    {
+      "method": "bon_mmr",
+      "full_num_samples": 4,
+      "full_model_nfe": 384.0,
+      "full_unique_valid_pass95": 2,
+      "budget_model_nfe": 124.0,
+      "used_model_nfe": 96.0,
+      "num_samples": 1,
+      "valid": 1,
+      "pass95_count": 0,
+      "unique_valid_pass95": 0
+    },
+    {
+      "method": "remdm",
+      "full_num_samples": 4,
+      "full_model_nfe": 384.0,
+      "full_unique_valid_pass95": 1,
+      "budget_model_nfe": 124.0,
+      "used_model_nfe": 96.0,
+      "num_samples": 1,
+      "valid": 1,
+      "pass95_count": 0,
+      "unique_valid_pass95": 0
+    },
+    {
+      "method": "temperature",
+      "full_num_samples": 4,
+      "full_model_nfe": 384.0,
+      "full_unique_valid_pass95": 1,
+      "budget_model_nfe": 124.0,
+      "used_model_nfe": 96.0,
+      "num_samples": 1,
+      "valid": 0,
+      "pass95_count": 0,
+      "unique_valid_pass95": 0
+    },
+    {
+      "method": "two_temperatures",
+      "full_num_samples": 4,
+      "full_model_nfe": 384.0,
+      "full_unique_valid_pass95": 0,
+      "budget_model_nfe": 124.0,
+      "used_model_nfe": 96.0,
+      "num_samples": 1,
+      "valid": 1,
+      "pass95_count": 0,
+      "unique_valid_pass95": 0
+    },
+    {
+      "method": "vgb",
+      "full_num_samples": 4,
+      "full_model_nfe": 1816.0,
+      "full_unique_valid_pass95": 3,
+      "budget_model_nfe": 124.0,
+      "used_model_nfe": 0.0,
+      "num_samples": 0,
+      "valid": 0,
+      "pass95_count": 0,
+      "unique_valid_pass95": 0
+    },
+    {
+      "method": "vgb_momentum",
+      "full_num_samples": 4,
+      "full_model_nfe": 1449.0,
+      "full_unique_valid_pass95": 3,
+      "budget_model_nfe": 124.0,
+      "used_model_nfe": 100.0,
+      "num_samples": 1,
+      "valid": 1,
+      "pass95_count": 1,
+      "unique_valid_pass95": 1
+    },
+    {
+      "method": "vgr",
+      "full_num_samples": 4,
+      "full_model_nfe": 128.0,
+      "full_unique_valid_pass95": 0,
+      "budget_model_nfe": 124.0,
+      "used_model_nfe": 96.0,
+      "num_samples": 3,
+      "valid": 3,
+      "pass95_count": 0,
+      "unique_valid_pass95": 0
+    },
+    {
+      "method": "vgr_swr",
+      "full_num_samples": 4,
+      "full_model_nfe": 128.0,
+      "full_unique_valid_pass95": 0,
+      "budget_model_nfe": 124.0,
+      "used_model_nfe": 96.0,
+      "num_samples": 3,
+      "valid": 1,
+      "pass95_count": 0,
+      "unique_valid_pass95": 0
+    }
+  ]
+}

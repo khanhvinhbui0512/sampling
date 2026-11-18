@@ -1,3 +1,4 @@
+import math
 from pathlib import Path
 
 import torch
@@ -61,7 +62,13 @@ def _snapshot_steps(batch_size, steps, k, device):
 
 
 @torch.no_grad()
-def sample_mdlm(model, batch_size, max_length, steps, device, use_bf16, mask_id, snapshots_per_rollout=0):
+def sample_mdlm(model, batch_size, max_length, steps, device, use_bf16, mask_id,
+                snapshots_per_rollout=0, temperature=1.0, return_counts=False):
+    temperature = float(temperature)
+    if not math.isfinite(temperature) or temperature < 0:
+        raise ValueError("temperature must be finite and nonnegative")
+    if int(steps) <= 0:
+        raise ValueError("steps must be positive")
     xt = torch.full((batch_size, max_length), mask_id, dtype=torch.long, device=device)
     timesteps = torch.linspace(1, 1e-5, steps + 1, device=device)
     dt = (1 - 1e-5) / steps
@@ -73,6 +80,7 @@ def sample_mdlm(model, batch_size, max_length, steps, device, use_bf16, mask_id,
         filled = torch.zeros((batch_size, k), dtype=torch.bool, device=device)
 
     cache = None
+    evaluations = 0
     for step, t in enumerate(timesteps[:-1]):
         if k:
             rows, cols = torch.nonzero(snapshot_steps == step, as_tuple=True)
@@ -86,7 +94,15 @@ def sample_mdlm(model, batch_size, max_length, steps, device, use_bf16, mask_id,
         if cache is None:
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
                 out = model(input_ids=xt, timesteps=sigma_t, return_dict=True)
-            cache = subs_log_probs(out.logits, xt, mask_id)
+            evaluations += 1
+            if temperature == 0:
+                scores = out.logits.float().clone()
+                scores[..., mask_id] = -math.inf
+                clean = torch.nn.functional.one_hot(scores.argmax(-1), scores.shape[-1]).float()
+                clean[xt != mask_id] = torch.nn.functional.one_hot(xt[xt != mask_id], scores.shape[-1]).float()
+                cache = clean.log()
+            else:
+                cache = subs_log_probs(out.logits / temperature, xt, mask_id)
         xs = sample_categorical(absorbing_posterior(cache.exp(), xt, mask_id, move_t, move_s))
         if not torch.equal(xs, xt):
             cache = None
@@ -95,7 +111,8 @@ def sample_mdlm(model, batch_size, max_length, steps, device, use_bf16, mask_id,
     if k and not filled.all():
         rows, cols = torch.nonzero(~filled, as_tuple=True)
         snapshots[rows, cols] = xt[rows]
-    return (xt, snapshots, snapshot_steps) if k else xt
+    result = (xt, snapshots, snapshot_steps) if k else xt
+    return (result, [evaluations] * batch_size) if return_counts else result
 
 
 class QM9MdlmHarness:
@@ -127,6 +144,19 @@ class QM9MdlmHarness:
         return self.tokenizer.decode([int(x) for x in state])
 
     @torch.no_grad()
+    def denoise_logits(self, input_ids, time=None):
+        """Raw denoiser predictions at a schedule time or the current mask ratio."""
+        xt = torch.as_tensor(input_ids, dtype=torch.long, device=self.device)
+        if time is None:
+            ratio = xt.eq(self.mask_id).float().mean(dim=-1)
+            sigma = sigma_from_mask_ratio(ratio)
+        else:
+            times = torch.full((len(xt),), float(time), device=self.device)
+            sigma = loglinear_sigma(times)
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=self.use_bf16):
+            return self.model(input_ids=xt, timesteps=sigma, return_dict=True).logits.detach()
+
+    @torch.no_grad()
     def logits_batch(self, prompts, states):
         del prompts
         if not states:
@@ -147,9 +177,18 @@ class QM9MdlmHarness:
         temperature=1.0,
         remasking="low_confidence",
     ):
-        del temperature, remasking
+        del remasking
+        return [sample["output"] for sample in self.generate_batch_with_stats(
+            prompts, max_new_tokens=max_new_tokens, steps=steps, temperature=temperature
+        )]
+
+    @torch.no_grad()
+    def generate_batch_with_stats(self, prompts, max_new_tokens=32, steps=128, temperature=1.0):
+        """Native MDLM proposals with temperature and actual model evaluation counts."""
         batch_size = len(prompts) if not isinstance(prompts, str) else 1
-        ids = sample_mdlm(
+        if not batch_size:
+            return []
+        ids, counts = sample_mdlm(
             self.model,
             batch_size,
             int(max_new_tokens or self.max_length),
@@ -157,8 +196,21 @@ class QM9MdlmHarness:
             self.device,
             self.use_bf16,
             self.mask_id,
+            temperature=temperature,
+            return_counts=True,
         )
-        return self.tokenizer.batch_decode(ids.detach().cpu().tolist())
+        states = ids.detach().cpu().tolist()
+        texts = self.tokenizer.batch_decode(states)
+        samples = []
+        for state, text, count in zip(states, texts, counts):
+            incomplete = self.mask_id in state
+            samples.append({
+                "output": "" if incomplete else text, "state": state,
+                "stats": {"nfe": count, "forward": count, "backward": 0,
+                          "steps": int(steps), "forced": 0,
+                          "budget_exhausted": incomplete},
+            })
+        return samples
 
     def generate(self, prompt, max_new_tokens=32, steps=128, temperature=1.0):
         return self.generate_batch([prompt], max_new_tokens=max_new_tokens, steps=steps, temperature=temperature)[0]

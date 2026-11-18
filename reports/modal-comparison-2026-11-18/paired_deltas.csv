@@ -1,0 +1,6 @@
+method,reference,unique_valid_pass95_delta,unique_valid_pass95_relative_pct,same_logged_model_nfe
+Temperature,Base,-49,-23.004694835680752,True
+VGR-SWR,VGR,-1507,-99.8674618952949,True
+BoN-MMR,BoN,114,4.769874476987446,True
+ReMDM,BoN,539,22.552301255230134,True
+Two-Temperatures,BoN,393,16.443514644351453,True

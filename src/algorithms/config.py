@@ -1,7 +1,12 @@
-ALGORITHMS = {"Base", "BoN", "CARS", "VGR", "VGB", "VGB-Momentum"}
-VALUE_GUIDED_ALGORITHMS = {"BoN", "VGR", "VGB", "VGB-Momentum"}
+import math
+
+
+DIFFUSION_BASELINES = {"ReMDM", "Two-Temperatures", "Temperature"}
+VGR_ALGORITHMS = {"VGR", "VGR-SWR"}
+ALGORITHMS = {"Base", "BoN", "BoN-MMR", "CARS", "VGR", "VGR-SWR", "VGB", "VGB-Momentum"} | DIFFUSION_BASELINES
+VALUE_GUIDED_ALGORITHMS = {"BoN", "VGR", "VGR-SWR", "VGB", "VGB-Momentum"}
 VGB_ALGORITHMS = {"VGB", "VGB-Momentum"}
-ALGORITHM_CONFIG_KEYS = {"BoN", "CARS", "value_guidance"}
+ALGORITHM_CONFIG_KEYS = {"BoN", "BoN-MMR", "VGR-SWR", "CARS", "value_guidance"} | DIFFUSION_BASELINES
 CARS_CONFIG_KEYS = {
     "batch_size", "length", "max_steps", "max_steps_multiplier",
     "prune_terminal_tokens", "reward_threshold", "stop_on_eos", "temperature",
@@ -80,6 +85,20 @@ def apply_budget_overrides(config, algorithm, n=None, max_steps_multiplier=None)
         if max_steps_multiplier <= 0:
             raise ValueError("--max-steps-multiplier must be positive")
 
+    if algorithm in DIFFUSION_BASELINES:
+        if max_steps_multiplier is not None:
+            raise ValueError("Use --steps for diffusion baselines, not --max-steps-multiplier")
+        if n is not None:
+            _section(_section(config, "algorithms"), algorithm)["N"] = n
+        return
+
+    if algorithm == "BoN-MMR":
+        if max_steps_multiplier is not None:
+            raise ValueError("Use --steps for BoN-MMR, not --max-steps-multiplier")
+        if n is not None:
+            _section(_section(config, "algorithms"), algorithm)["N"] = n
+        return
+
     if algorithm == "BoN":
         if max_steps_multiplier is not None:
             raise ValueError("--max-steps-multiplier is only supported for CARS, VGB, and VGB-Momentum")
@@ -111,6 +130,88 @@ def apply_budget_overrides(config, algorithm, n=None, max_steps_multiplier=None)
 
 def algorithm_slug(algorithm):
     return str(algorithm).lower().replace("-", "_")
+
+
+def diffusion_baseline_config(config, algorithm):
+    if algorithm not in DIFFUSION_BASELINES:
+        raise ValueError(f"Unknown diffusion baseline: {algorithm}")
+    generation = dict_section(config, "generation")
+    common = {"steps": generation.get("steps", 32),
+              "batch_size": generation.get("batch_size", 256), "N": 1}
+    if algorithm == "Temperature":
+        common.update(temperature=generation.get("temperature", 1.0))
+    elif algorithm == "ReMDM":
+        common.update(temperature=generation.get("temperature", 1.0), eta=0.1,
+                      schedule="rescale", switch_time=1.0, confidence=False)
+    else:
+        common.update(token_temperature=generation.get("temperature", 1.0),
+                      position_temperature=1.0, mode="tlc", threshold=0.6)
+    section = _algorithms_config(config).get(algorithm, {})
+    if not isinstance(section, dict):
+        raise TypeError(f"algorithms.{algorithm} must be a mapping")
+    unknown = set(section) - set(common)
+    if unknown:
+        raise ValueError(f"Unknown algorithms.{algorithm} keys: {sorted(unknown)}")
+    common.update(section)
+    for key in ("steps", "batch_size", "N"):
+        value = common[key]
+        if isinstance(value, bool) or int(value) != value or int(value) <= 0:
+            raise ValueError(f"{algorithm}.{key} must be a positive integer")
+        common[key] = int(value)
+    for key in ("temperature", "token_temperature", "position_temperature"):
+        if key in common:
+            value = float(common[key])
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(f"{algorithm}.{key} must be finite and nonnegative")
+            common[key] = value
+    if algorithm == "ReMDM":
+        if common["schedule"] not in {"rescale", "cap"}:
+            raise ValueError("ReMDM.schedule must be rescale or cap")
+        for key in ("eta", "switch_time"):
+            common[key] = float(common[key])
+            if not 0 <= common[key] <= 1:
+                raise ValueError(f"ReMDM.{key} must be in [0, 1]")
+        if not isinstance(common["confidence"], bool):
+            raise ValueError("ReMDM.confidence must be boolean")
+    elif algorithm == "Two-Temperatures":
+        common["mode"] = str(common["mode"]).lower()
+        if common["mode"] not in {"tlc", "tct"}:
+            raise ValueError("Two-Temperatures.mode must be tlc or tct")
+        common["threshold"] = float(common["threshold"])
+        if not 0 <= common["threshold"] <= 1:
+            raise ValueError("Two-Temperatures.threshold must be in [0, 1]")
+    return common
+
+
+def bon_mmr_config(config):
+    algorithms = _algorithms_config(config)
+    generation = dict_section(config, "generation")
+    common = {"steps": generation.get("steps", 32),
+              "batch_size": generation.get("batch_size", 256),
+              "temperature": generation.get("temperature", 1.0),
+              "N": dict_section(algorithms, "BoN").get("N", 16),
+              "mmr_lambda": 0.5, "archive_size": 2048,
+              "fingerprint_radius": 2, "fingerprint_bits": 2048}
+    section = algorithms.get("BoN-MMR", {})
+    if not isinstance(section, dict):
+        raise TypeError("algorithms.BoN-MMR must be a mapping")
+    unknown = set(section) - set(common)
+    if unknown:
+        raise ValueError(f"Unknown algorithms.BoN-MMR keys: {sorted(unknown)}")
+    common.update(section)
+    for key in ("steps", "batch_size", "N", "archive_size", "fingerprint_radius", "fingerprint_bits"):
+        value = common[key]
+        minimum = 0 if key in {"archive_size", "fingerprint_radius"} else 1
+        if isinstance(value, bool) or int(value) != value or value < minimum:
+            raise ValueError(f"BoN-MMR.{key} must be an integer >= {minimum}")
+        common[key] = int(value)
+    common["temperature"] = float(common["temperature"])
+    if not math.isfinite(common["temperature"]) or common["temperature"] < 0:
+        raise ValueError("BoN-MMR.temperature must be finite and nonnegative")
+    common["mmr_lambda"] = float(common["mmr_lambda"])
+    if not 0 <= common["mmr_lambda"] <= 1:
+        raise ValueError("BoN-MMR.mmr_lambda must be in [0, 1]")
+    return common
 
 
 def _algorithms_config(config):
@@ -243,20 +344,38 @@ def value_guidance_config(config, algorithm):
         section = dict_section(root, section_name)
         if section:
             cfg[section_name] = section
-    if algorithm != "VGR":
+    if algorithm not in VGR_ALGORITHMS:
         _merge_section(cfg, root, "backward")
     if algorithm == "VGB-Momentum":
         _merge_section(cfg, root, "momentum")
-    if algorithm != "VGR":
+    if algorithm not in VGR_ALGORITHMS:
         _merge_section(cfg, root, "state_value")
     _normalize_terminal_policy(cfg)
     _normalize_budget_policy(cfg)
-    if algorithm == "VGR":
+    if algorithm in VGR_ALGORITHMS:
         _strip_vgr_unused_config(cfg)
+    if algorithm == "VGR-SWR":
+        section = _algorithms_config(config).get(algorithm, {})
+        if not isinstance(section, dict):
+            raise TypeError("algorithms.VGR-SWR must be a mapping")
+        if set(section) - VGR_CONFIG_KEYS:
+            raise ValueError("VGR-SWR only supports the VGR candidate settings")
+        cfg.update(section)
+        cfg["candidate_sampling"] = "gumbel_top_k"
+        temperature = float(cfg.get("temperature", 1.0))
+        if not math.isfinite(temperature) or temperature < 0:
+            raise ValueError("VGR-SWR.temperature must be finite and nonnegative")
+        cfg["temperature"] = temperature
+        if str(cfg.get("K", 8)).lower() != "all":
+            k = cfg.get("K", 8)
+            if isinstance(k, bool) or int(k) != k or int(k) <= 0:
+                raise ValueError("VGR-SWR.K must be positive or all")
+        if int(cfg.get("L_f", 8)) <= 0:
+            raise ValueError("VGR-SWR.L_f must be positive")
     cfg["algorithm"] = algorithm
     cfg.setdefault("L_f", 8)
     cfg.setdefault("K", 8)
-    if algorithm != "VGR":
+    if algorithm not in VGR_ALGORITHMS:
         cfg.setdefault("L_b", 8)
         cfg.setdefault("B", 1)
     if algorithm == "VGB-Momentum":

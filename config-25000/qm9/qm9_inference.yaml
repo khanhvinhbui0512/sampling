@@ -11,7 +11,7 @@ model:
   dtype: bf16
 
 verifier:
-  checkpoint: /mnt/data2/vinhbk/sampling-25000/outputs/qm9/verifier-100/verifier.pt
+  checkpoint: /mnt/data2/vinhbk/sampling-25000/outputs/qm9/verifier-200/verifier.pt
 
 generation:
   max_new_tokens: 32
@@ -20,6 +20,33 @@ generation:
   temperature: 1.0
 
 algorithms:
+  Temperature:
+    temperature: 1.25
+    N: 1
+  VGR-SWR:
+    K: 8
+    L_f: 8
+    temperature: 1.0
+  BoN-MMR:
+    N: 16
+    temperature: 1.0
+    mmr_lambda: 0.5
+    archive_size: 2048
+    fingerprint_radius: 2
+    fingerprint_bits: 2048
+  ReMDM:
+    schedule: rescale
+    eta: 0.1
+    switch_time: 1.0
+    confidence: false
+    temperature: 1.0
+    N: 1
+  Two-Temperatures:
+    mode: tlc
+    token_temperature: 1.0
+    position_temperature: 1.0
+    threshold: 0.6
+    N: 1
   CARS:
     max_steps_multiplier: 16
     reward_threshold: 1.0

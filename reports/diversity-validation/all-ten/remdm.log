@@ -1,0 +1,6 @@
+
+ReMDM inference:   0%|          | 0/1 [00:00<?, ?it/s]
+ReMDM inference: 100%|██████████| 1/1 [00:00<00:00,  2.40it/s]
+ReMDM inference: 100%|██████████| 1/1 [00:00<00:00,  2.40it/s]
+14:38:44 | INFO | wrote 4 rows to /mnt/data2/vinhbk/sampling-25000/outputs/diversity-smoke/remdm.jsonl
+14:38:46 | INFO | metrics {"algorithm": "ReMDM", "backward_mean": 0.0, "constraint_violation_ratio": 0.25, "forced_ratio": 0.0, "forward_mean": 96.0, "invalid": 1, "nfe_mean": 96.0, "nfe_median": 96.0, "novel_ratio_of_valid": 0.3333333333333333, "novel_valid": 1, "num_samples": 4, "pass95": 0.25, "qed_mean": 0.5175612830789469, "qed_median": 0.49838558979641434, "raw_nfe": 96.0, "reward_mean": 0.25, "reward_median": 0.0, "reward_mode": "quantile_indicator", "reward_threshold": 0.5614854131280362, "sampler_config": {"N": 3, "batch_size": 256, "confidence": false, "eta": 0.1, "schedule": "rescale", "steps": 32, "switch_time": 1.0, "temperature": 1.0}, "sampling_seconds": 0.417250113999998, "seed": 0, "steps_mean": 96.0, "steps_median": 96.0, "switch_down_mean": 0.0, "switch_up_mean": 0.0, "total_model_nfe": 384.0, "unique_ratio_of_valid": 1.0, "unique_valid": 3, "unique_valid_pass95": 1, "valid": 3, "valid_ratio": 0.75, "verifier_evaluations": 0}

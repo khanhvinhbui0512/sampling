@@ -27,6 +27,7 @@ class QM9Verifier(nn.Module):
         self.token_emb = nn.Embedding(int(vocab_size), hidden_dim)
         self.pos_emb = nn.Embedding(self.max_length, hidden_dim)
         self.batch_size = 8192
+        self.num_state_evaluations = 0
         layer = nn.TransformerEncoderLayer(
             d_model=hidden_dim,
             nhead=self.num_heads,
@@ -91,6 +92,7 @@ class QM9Verifier(nn.Module):
             if ids.ndim != 2 or ids.shape[1] != self.max_length:
                 raise ValueError(f"QM9 verifier expects states with length {self.max_length}")
             out.extend(float(score) for score in self(ids).detach().cpu().tolist())
+            self.num_state_evaluations += len(chunk)
         return out
 
     def value(self, example, state, harness):

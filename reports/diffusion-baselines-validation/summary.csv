@@ -1,0 +1,10 @@
+case,method,samples,N,mode,total_model_nfe,verifier_evaluations,sampling_seconds,unique_valid_pass95
+all-seven,Base,4,,,128,0,0.5776569499999997,1
+all-seven,BoN,4,,,2048,0,1.0766389750000016,2
+all-seven,VGR,4,,,128,804,3.94511679,0
+all-seven,VGB,4,,,1816,35996,6.218799792999995,3
+all-seven,VGB-Momentum,4,,,1449,27154,5.667745785000001,3
+all-seven,ReMDM,4,1,rescale,128,0,0.46462187200000926,0
+all-seven,Two-Temperatures,4,1,tlc,128,0,0.7807441840000138,0
+tct-best-of-two,ReMDM,4,2,rescale,256,0,0.4825830870000001,0
+tct-best-of-two,Two-Temperatures,4,2,tct,38,0,0.35583248300000037,0

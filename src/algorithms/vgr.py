@@ -2,6 +2,7 @@ import torch
 from tqdm.auto import tqdm
 
 from .algorithm_utils import active_batch, initial_states_and_prompts, logits, sampler_outputs, values_for_states
+from .diversity import gumbel_top_k
 
 
 def sample_vgr(harness, task, examples, verifier=None, config=None):
@@ -12,6 +13,9 @@ def sample_vgr(harness, task, examples, verifier=None, config=None):
     K_config = config.get("K", 8)
     K = "all" if str(K_config).lower() == "all" else max(1, int(K_config))
     temperature = float(config.get("temperature", 1.0))
+    sampling = config.get("candidate_sampling", "multinomial")
+    if sampling not in {"multinomial", "gumbel_top_k"}:
+        raise ValueError("Unknown VGR candidate sampling policy")
     max_steps = max((len(state) for state in states), default=0)
     stats = [{"forward": 0, "backward": 0, "switch_up": 0, "switch_down": 0, "forced": 0, "nfe": 0} for _ in examples]
 
@@ -32,13 +36,16 @@ def sample_vgr(harness, task, examples, verifier=None, config=None):
             order = torch.randperm(len(masked), device=logit_tensor.device)[: min(L_f, len(masked))].detach().cpu().tolist()
             for item in order:
                 pos = masked[int(item)]
-                if temperature <= 0:
+                if sampling == "gumbel_top_k":
+                    count = logit_tensor.shape[-1] if K == "all" else int(K)
+                    tokens = gumbel_top_k(logit_tensor[row, pos], count, temperature, mask_id)
+                elif temperature <= 0:
                     repeat = int(logit_tensor.shape[-1]) if K == "all" else int(K)
                     tokens = [int(logit_tensor[row, pos].argmax().item())] * repeat
                 else:
                     probs = torch.softmax(logit_tensor[row, pos].float() / temperature, dim=-1)
                     if K == "all":
-                        tokens = list(range(int(probs.shape[-1])))
+                        tokens = [token for token in range(int(probs.shape[-1])) if token != mask_id]
                     else:
                         tokens = torch.multinomial(probs, num_samples=int(K), replacement=True).detach().cpu().tolist()
                 for token in tokens:
@@ -59,6 +66,9 @@ def sample_vgr(harness, task, examples, verifier=None, config=None):
             group = grouped.get(idx, [])
             if not group:
                 continue
+            stats[idx]["candidate_proposals"] = stats[idx].get("candidate_proposals", 0) + len(group)
+            duplicates = len(group) - len({tuple(child) for child, _ in group})
+            stats[idx]["candidate_duplicates"] = stats[idx].get("candidate_duplicates", 0) + duplicates
             weights = torch.tensor([weight for _, weight in group], dtype=torch.float)
             if float(weights.sum().item()) <= 0.0 or not torch.isfinite(weights).all():
                 choice = int(torch.randint(len(group), (1,)).item())

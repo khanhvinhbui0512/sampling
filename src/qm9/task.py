@@ -323,6 +323,7 @@ def metrics(rows):
             "constraint_violation_ratio": 0.0,
             "qed_mean": 0.0,
             "reward_mean": 0.0,
+            "unique_valid_pass95": 0,
         }
 
     valid = []
@@ -330,6 +331,7 @@ def metrics(rows):
     qeds = []
     rewards = []
     pass95 = 0
+    pass95_smiles = set()
     for row in rows:
         output = row.get("output", "")
         qed = row.get("qed")
@@ -344,6 +346,7 @@ def metrics(rows):
             qeds.append(qed)
             if qed >= REWARD_THRESHOLD:
                 pass95 += 1
+                pass95_smiles.add(canonical)
         else:
             invalid.append(output)
 
@@ -367,6 +370,7 @@ def metrics(rows):
         "reward_mode": REWARD_MODE,
         "reward_threshold": REWARD_THRESHOLD,
         "unique_valid": unique_valid,
+        "unique_valid_pass95": len(pass95_smiles),
         "unique_ratio_of_valid": unique_valid / valid_count if valid_count else 0.0,
         "novel_valid": novel_valid,
         "novel_ratio_of_valid": novel_valid / valid_count if valid_count else 0.0,

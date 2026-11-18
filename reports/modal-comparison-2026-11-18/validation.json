@@ -1,0 +1,66 @@
+{
+  "all_checks_passed": true,
+  "same_input_examples_and_order": true,
+  "methods": [
+    {
+      "method": "Base",
+      "completed_metrics_in_log": true,
+      "jsonl_counts_match_metrics": true,
+      "outputs": 6695
+    },
+    {
+      "method": "BoN",
+      "completed_metrics_in_log": true,
+      "jsonl_counts_match_metrics": true,
+      "outputs": 6695
+    },
+    {
+      "method": "VGR",
+      "completed_metrics_in_log": true,
+      "jsonl_counts_match_metrics": true,
+      "outputs": 6695
+    },
+    {
+      "method": "VGB",
+      "completed_metrics_in_log": true,
+      "jsonl_counts_match_metrics": true,
+      "outputs": 6695
+    },
+    {
+      "method": "VGB-Momentum",
+      "completed_metrics_in_log": true,
+      "jsonl_counts_match_metrics": true,
+      "outputs": 6695
+    },
+    {
+      "method": "ReMDM",
+      "completed_metrics_in_log": true,
+      "jsonl_counts_match_metrics": true,
+      "outputs": 6695
+    },
+    {
+      "method": "Two-Temperatures",
+      "completed_metrics_in_log": true,
+      "jsonl_counts_match_metrics": true,
+      "outputs": 6695
+    },
+    {
+      "method": "Temperature",
+      "completed_metrics_in_log": true,
+      "jsonl_counts_match_metrics": true,
+      "outputs": 6695
+    },
+    {
+      "method": "VGR-SWR",
+      "completed_metrics_in_log": true,
+      "jsonl_counts_match_metrics": true,
+      "outputs": 6695
+    },
+    {
+      "method": "BoN-MMR",
+      "completed_metrics_in_log": true,
+      "jsonl_counts_match_metrics": true,
+      "outputs": 6695
+    }
+  ]
+}

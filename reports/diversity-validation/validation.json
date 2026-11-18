@@ -1,0 +1,126 @@
+{
+  "scope": "Functional GPU smoke test, four outputs per method, seed 0. Proposal pools N=3; VGR/SWR K=8. Not a performance ranking.",
+  "unit_tests_passed": 43,
+  "cpu_test_app": "https://modal.com/apps/teleport/main/ap-LhZ8Kb9bgsAhbZy2LdBVOo",
+  "gpu_app": "https://modal.com/apps/teleport/main/ap-iq7nrsGAiaxuOZo37FxzNf",
+  "volume_directory": "/outputs/diversity-smoke",
+  "checks": [
+    "row counts",
+    "total model NFE",
+    "unique valid pass95",
+    "no duplicate SWR candidate states",
+    "archive matches selected pass95 molecules"
+  ],
+  "results": [
+    {
+      "method": "Base",
+      "samples": 4,
+      "N": "",
+      "total_model_nfe": 124.0,
+      "verifier_evaluations": 0,
+      "candidate_proposals": 0,
+      "candidate_duplicates": 0,
+      "sampling_seconds": 0.4912328989999999,
+      "unique_valid_pass95": 1
+    },
+    {
+      "method": "BoN",
+      "samples": 4,
+      "N": 3,
+      "total_model_nfe": 384.0,
+      "verifier_evaluations": 0,
+      "candidate_proposals": 0,
+      "candidate_duplicates": 0,
+      "sampling_seconds": 0.4427340390000012,
+      "unique_valid_pass95": 2
+    },
+    {
+      "method": "VGR",
+      "samples": 4,
+      "N": "",
+      "total_model_nfe": 128.0,
+      "verifier_evaluations": 804,
+      "candidate_proposals": 7296,
+      "candidate_duplicates": 5475,
+      "sampling_seconds": 3.5260217770000004,
+      "unique_valid_pass95": 0
+    },
+    {
+      "method": "VGB",
+      "samples": 4,
+      "N": "",
+      "total_model_nfe": 1816.0,
+      "verifier_evaluations": 35996,
+      "candidate_proposals": 0,
+      "candidate_duplicates": 0,
+      "sampling_seconds": 4.863470953000004,
+      "unique_valid_pass95": 3
+    },
+    {
+      "method": "VGB-Momentum",
+      "samples": 4,
+      "N": "",
+      "total_model_nfe": 1449.0,
+      "verifier_evaluations": 27154,
+      "candidate_proposals": 0,
+      "candidate_duplicates": 0,
+      "sampling_seconds": 4.546511269,
+      "unique_valid_pass95": 3
+    },
+    {
+      "method": "ReMDM",
+      "samples": 4,
+      "N": 3,
+      "total_model_nfe": 384.0,
+      "verifier_evaluations": 0,
+      "candidate_proposals": 0,
+      "candidate_duplicates": 0,
+      "sampling_seconds": 0.417250113999998,
+      "unique_valid_pass95": 1
+    },
+    {
+      "method": "Two-Temperatures",
+      "samples": 4,
+      "N": 3,
+      "total_model_nfe": 384.0,
+      "verifier_evaluations": 0,
+      "candidate_proposals": 0,
+      "candidate_duplicates": 0,
+      "sampling_seconds": 0.4884799570000027,
+      "unique_valid_pass95": 0
+    },
+    {
+      "method": "Temperature",
+      "samples": 4,
+      "N": 3,
+      "total_model_nfe": 384.0,
+      "verifier_evaluations": 0,
+      "candidate_proposals": 0,
+      "candidate_duplicates": 0,
+      "sampling_seconds": 0.45471757499998944,
+      "unique_valid_pass95": 1
+    },
+    {
+      "method": "VGR-SWR",
+      "samples": 4,
+      "N": "",
+      "total_model_nfe": 128.0,
+      "verifier_evaluations": 2385,
+      "candidate_proposals": 7296,
+      "candidate_duplicates": 0,
+      "sampling_seconds": 2.272765544000009,
+      "unique_valid_pass95": 0
+    },
+    {
+      "method": "BoN-MMR",
+      "samples": 4,
+      "N": 3,
+      "total_model_nfe": 384.0,
+      "verifier_evaluations": 0,
+      "candidate_proposals": 0,
+      "candidate_duplicates": 0,
+      "sampling_seconds": 0.43932936699999914,
+      "unique_valid_pass95": 2
+    }
+  ]
+}

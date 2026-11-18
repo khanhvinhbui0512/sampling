@@ -1,0 +1,151 @@
+{
+  "app_id": "ap-BPlosVSuPFyIKs0tS9V6Cg",
+  "function_call_id": "fc-01M7M28192YSK45VVCFK8XWQFP",
+  "call_graph": [
+    {
+      "input_id": "in-01M7M28199F6M06YE25XTJDB8D",
+      "function_call_id": "fc-01M7M28192YSK45VVCFK8XWQFP",
+      "task_id": "",
+      "status": 1,
+      "function_name": "run_inference",
+      "module_name": "run_inference",
+      "children": []
+    }
+  ],
+  "return_value": null,
+  "result_status": "completed",
+  "volume_outputs": [
+    {
+      "path": "outputs/modal-smoke",
+      "type": 2,
+      "mtime": 1794895484,
+      "size": 100
+    },
+    {
+      "path": "outputs/modal",
+      "type": 2,
+      "mtime": 1794905301,
+      "size": 100
+    },
+    {
+      "path": "outputs/modal/vgb_momentum.log",
+      "type": 1,
+      "mtime": 1794905304,
+      "size": 105023
+    },
+    {
+      "path": "outputs/modal/vgb_momentum.jsonl",
+      "type": 1,
+      "mtime": 1794905301,
+      "size": 7693816
+    },
+    {
+      "path": "outputs/modal/vgb.log",
+      "type": 1,
+      "mtime": 1794902777,
+      "size": 95375
+    },
+    {
+      "path": "outputs/modal/vgb.jsonl",
+      "type": 1,
+      "mtime": 1794902775,
+      "size": 5617809
+    },
+    {
+      "path": "outputs/modal/vgr.log",
+      "type": 1,
+      "mtime": 1794898968,
+      "size": 3361
+    },
+    {
+      "path": "outputs/modal/vgr.jsonl",
+      "type": 1,
+      "mtime": 1794898965,
+      "size": 4969581
+    },
+    {
+      "path": "outputs/modal/bon.log",
+      "type": 1,
+      "mtime": 1794896747,
+      "size": 32651
+    },
+    {
+      "path": "outputs/modal/bon.jsonl",
+      "type": 1,
+      "mtime": 1794896744,
+      "size": 3996127
+    },
+    {
+      "path": "outputs/modal/base.log",
+      "type": 1,
+      "mtime": 1794896088,
+      "size": 3022
+    },
+    {
+      "path": "outputs/modal/base.jsonl",
+      "type": 1,
+      "mtime": 1794896086,
+      "size": 3783634
+    },
+    {
+      "path": "outputs/modal-smoke/vgb_momentum.log",
+      "type": 1,
+      "mtime": 1794895488,
+      "size": 43415
+    },
+    {
+      "path": "outputs/modal-smoke/vgb_momentum.jsonl",
+      "type": 1,
+      "mtime": 1794895484,
+      "size": 2296
+    },
+    {
+      "path": "outputs/modal-smoke/vgb.log",
+      "type": 1,
+      "mtime": 1794895472,
+      "size": 51754
+    },
+    {
+      "path": "outputs/modal-smoke/vgb.jsonl",
+      "type": 1,
+      "mtime": 1794895468,
+      "size": 1672
+    },
+    {
+      "path": "outputs/modal-smoke/vgr.log",
+      "type": 1,
+      "mtime": 1794895453,
+      "size": 1699
+    },
+    {
+      "path": "outputs/modal-smoke/vgr.jsonl",
+      "type": 1,
+      "mtime": 1794895450,
+      "size": 1437
+    },
+    {
+      "path": "outputs/modal-smoke/bon.log",
+      "type": 1,
+      "mtime": 1794895441,
+      "size": 979
+    },
+    {
+      "path": "outputs/modal-smoke/bon.jsonl",
+      "type": 1,
+      "mtime": 1794895438,
+      "size": 1251
+    },
+    {
+      "path": "outputs/modal-smoke/base.log",
+      "type": 1,
+      "mtime": 1794895431,
+      "size": 977
+    },
+    {
+      "path": "outputs/modal-smoke/base.jsonl",
+      "type": 1,
+      "mtime": 1794895427,
+      "size": 1215
+    }
+  ]
+}
