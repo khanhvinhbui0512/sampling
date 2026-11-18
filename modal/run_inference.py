@@ -11,7 +11,7 @@ DATA_DIR = "/mnt/data2/vinhbk/sampling-25000"
 NEW_METHODS = ("ReMDM", "Two-Temperatures")
 DIVERSITY_METHODS = ("Temperature", "VGR-SWR", "BoN-MMR")
 PROPOSAL_METHODS = NEW_METHODS + ("Temperature", "Base", "BoN", "BoN-MMR")
-METHODS = ("Base", "BoN", "VGR", "VGB", "VGB-Momentum") + NEW_METHODS + DIVERSITY_METHODS
+METHODS = ("Base", "BoN", "VGR", "VGB", "VGB-Momentum") + NEW_METHODS + DIVERSITY_METHODS + ("SMC",)
 
 volume = modal.Volume.from_name("sampling-data")
 app = modal.App("sampling-qm9-inference")
@@ -60,6 +60,7 @@ def run_inference(
     token_temperature: float = -1.0, position_temperature: float = -1.0,
     two_temperatures_mode: str = "", remdm_eta: float = -1.0,
     candidate_k: int = -1, mmr_lambda: float = -1.0, archive_size: int = -1,
+    smc_particles: int = -1,
 ):
     import json
     import subprocess
@@ -72,6 +73,8 @@ def run_inference(
         raise ValueError(f"Choose all, new, diversity or one of {METHODS}")
     if steps == 0 or steps < -1 or candidates == 0 or candidates < -1:
         raise ValueError("steps and candidates must be positive, or -1 to use the config")
+    if smc_particles == 0 or smc_particles < -1:
+        raise ValueError("smc_particles must be positive, or -1 to use the config")
 
     volume.reload()
     config_path = Path(PROJECT_DIR) / "config-25000/qm9/qm9_inference.yaml"
@@ -81,7 +84,7 @@ def run_inference(
         config["model"]["model_name"],
         config["model"]["tokenizer_path"],
     ]
-    if any(method in {"VGR", "VGR-SWR", "VGB", "VGB-Momentum"} for method in selected):
+    if any(method in {"VGR", "VGR-SWR", "VGB", "VGB-Momentum", "SMC"} for method in selected):
         required_paths.append(config["verifier"]["checkpoint"])
     for path in required_paths:
         if not Path(path).exists():
@@ -104,10 +107,12 @@ def run_inference(
             command.extend(["--count", str(count)])
         if seed >= 0:
             command.extend(["--seed", str(seed)])
-        if steps > 0 and method in PROPOSAL_METHODS:
+        if steps > 0 and method in PROPOSAL_METHODS + ("SMC",):
             command.extend(["--steps", str(steps)])
         if candidates > 0 and method in NEW_METHODS + ("Temperature", "BoN", "BoN-MMR"):
             command.extend(["--N", str(candidates)])
+        if method == "SMC" and smc_particles > 0:
+            command.extend(["--particles", str(smc_particles)])
         if token_temperature >= 0:
             command.extend(["--token-temperature", str(token_temperature)])
         if candidate_k > 0 and method in {"VGR", "VGR-SWR", "VGB", "VGB-Momentum"}:
@@ -168,6 +173,7 @@ def main(
     token_temperature: float = -1.0, position_temperature: float = -1.0,
     two_temperatures_mode: str = "", remdm_eta: float = -1.0,
     candidate_k: int = -1, mmr_lambda: float = -1.0, archive_size: int = -1,
+    smc_particles: int = -1,
 ):
     run_inference.remote(
         algorithm=algorithm, count=count, output_dir=output_dir, steps=steps,
@@ -175,4 +181,5 @@ def main(
         position_temperature=position_temperature,
         two_temperatures_mode=two_temperatures_mode, remdm_eta=remdm_eta,
         candidate_k=candidate_k, mmr_lambda=mmr_lambda, archive_size=archive_size,
+        smc_particles=smc_particles,
     )

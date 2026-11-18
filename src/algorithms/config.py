@@ -3,10 +3,10 @@ import math
 
 DIFFUSION_BASELINES = {"ReMDM", "Two-Temperatures", "Temperature"}
 VGR_ALGORITHMS = {"VGR", "VGR-SWR"}
-ALGORITHMS = {"Base", "BoN", "BoN-MMR", "CARS", "VGR", "VGR-SWR", "VGB", "VGB-Momentum"} | DIFFUSION_BASELINES
+ALGORITHMS = {"Base", "BoN", "BoN-MMR", "CARS", "VGR", "VGR-SWR", "VGB", "VGB-Momentum", "SMC"} | DIFFUSION_BASELINES
 VALUE_GUIDED_ALGORITHMS = {"BoN", "VGR", "VGR-SWR", "VGB", "VGB-Momentum"}
 VGB_ALGORITHMS = {"VGB", "VGB-Momentum"}
-ALGORITHM_CONFIG_KEYS = {"BoN", "BoN-MMR", "VGR-SWR", "CARS", "value_guidance"} | DIFFUSION_BASELINES
+ALGORITHM_CONFIG_KEYS = {"BoN", "BoN-MMR", "VGR-SWR", "CARS", "value_guidance", "SMC"} | DIFFUSION_BASELINES
 CARS_CONFIG_KEYS = {
     "batch_size", "length", "max_steps", "max_steps_multiplier",
     "prune_terminal_tokens", "reward_threshold", "stop_on_eos", "temperature",
@@ -130,6 +130,41 @@ def apply_budget_overrides(config, algorithm, n=None, max_steps_multiplier=None)
 
 def algorithm_slug(algorithm):
     return str(algorithm).lower().replace("-", "_")
+
+
+def smc_config(config):
+    generation = dict_section(config, "generation")
+    common = {"steps": generation.get("steps", 32),
+              "batch_size": generation.get("batch_size", 256), "num_particles": 8,
+              "ess_threshold": 0.5, "resampling": "systematic", "value_floor": 1e-6,
+              "temperature": generation.get("temperature", 1.0), "terminal_resample": False}
+    section = _algorithms_config(config).get("SMC", {})
+    if not isinstance(section, dict):
+        raise TypeError("algorithms.SMC must be a mapping")
+    unknown = set(section) - set(common)
+    if unknown:
+        raise ValueError(f"Unknown algorithms.SMC keys: {sorted(unknown)}")
+    common.update(section)
+    for key in ("steps", "batch_size", "num_particles"):
+        value = common[key]
+        if isinstance(value, bool) or int(value) != value or value <= 0:
+            raise ValueError(f"SMC.{key} must be a positive integer")
+        common[key] = int(value)
+    if common["batch_size"] < common["num_particles"]:
+        raise ValueError("SMC.batch_size must cover one complete population")
+    for key in ("temperature", "value_floor", "ess_threshold"):
+        common[key] = float(common[key])
+        if not math.isfinite(common[key]):
+            raise ValueError(f"SMC.{key} must be finite")
+    if common["temperature"] < 0 or common["value_floor"] <= 0:
+        raise ValueError("SMC needs nonnegative temperature and positive value_floor")
+    if not 0 <= common["ess_threshold"] <= 1:
+        raise ValueError("SMC.ess_threshold must be in [0, 1]")
+    if common["resampling"] not in {"systematic", "multinomial"}:
+        raise ValueError("SMC.resampling must be systematic or multinomial")
+    if not isinstance(common["terminal_resample"], bool):
+        raise ValueError("SMC.terminal_resample must be boolean")
+    return common
 
 
 def diffusion_baseline_config(config, algorithm):

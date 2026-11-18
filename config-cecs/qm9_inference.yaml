@@ -1,0 +1,20 @@
+# Reuse the existing CECS assets; no model training or dataset download.
+# These assets belong to the earlier CECS study, not Vinh's Modal checkpoint.
+defaults:
+  - ../config-25000/qm9/qm9_inference.yaml
+
+output: outputs/cecs/{algorithm}.jsonl
+data:
+  dataset_dir: ../MDM-VGB/data/qm9/dataset
+model:
+  model_name: ../MDM-VGB/model_data/qm9/mdlm_qm9/last
+  tokenizer_path: ../MDM-VGB/model_data/qm9/qm9-tokenizer
+verifier:
+  checkpoint: ../MDM-VGB/outputs/qm9/verifier/verifier.pt
+algorithms:
+  SMC:
+    num_particles: 8
+    ess_threshold: 0.5
+    resampling: systematic
+    value_floor: 0.000001
+    terminal_resample: false

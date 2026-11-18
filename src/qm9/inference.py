@@ -18,6 +18,7 @@ from src.algorithms.config import (
     cars_config,
     bon_mmr_config,
     diffusion_baseline_config,
+    smc_config,
     value_guidance_config,
     value_guidance_section,
 )
@@ -27,6 +28,7 @@ from src.algorithms.diversity import MoleculeArchive
 from src.algorithms.vgb import sample_vgb
 from src.algorithms.vgb_momentum import sample_vgb_momentum
 from src.algorithms.vgr import sample_vgr
+from src.algorithms.smc import sample_smc
 # from tasks import evaluate_rows, load_harness, load_task_module, load_verifier, normalize_task_name
 from utils import (
     add_nfe_metrics,
@@ -405,6 +407,14 @@ def run_cars(task_module, harness, examples, config, rank=0):
     return rows
 
 
+def run_smc(task_module, harness, verifier, examples, config, rank=0):
+    samples = sample_smc(harness, task_module, examples, verifier, smc_config(config))
+    for sample in samples:
+        sample["stats"]["smc_rank"] = rank
+    return [build_row(task_module, example, harness, sample["output"], sample["state"], sample["stats"])
+            for example, sample in zip(examples, samples)]
+
+
 def run_value_guided(
     task_module,
     harness,
@@ -509,10 +519,10 @@ def main(args: argparse.Namespace):
     if args.steps is not None:
         if args.steps <= 0:
             raise ValueError("--steps must be positive")
-        if args.algorithm not in DIFFUSION_BASELINES | {"Base", "BoN", "BoN-MMR"}:
+        if args.algorithm not in DIFFUSION_BASELINES | {"Base", "BoN", "BoN-MMR", "SMC"}:
             raise ValueError("--steps applies to the diffusion proposal samplers and BoN methods")
         config.setdefault("generation", {})["steps"] = args.steps
-        if args.algorithm in DIFFUSION_BASELINES:
+        if args.algorithm in DIFFUSION_BASELINES | {"SMC"}:
             config.setdefault("algorithms", {}).setdefault(args.algorithm, {})["steps"] = args.steps
         elif args.algorithm == "BoN-MMR":
             config.setdefault("algorithms", {}).setdefault(args.algorithm, {})["steps"] = args.steps
@@ -524,7 +534,7 @@ def main(args: argparse.Namespace):
             config.setdefault("algorithms", {}).setdefault(args.algorithm, {})[key] = args.token_temperature
         elif args.algorithm in {"Base", "BoN"}:
             config.setdefault("generation", {})["temperature"] = args.token_temperature
-        elif args.algorithm in {"BoN-MMR", "CARS", "VGR-SWR"}:
+        elif args.algorithm in {"BoN-MMR", "CARS", "VGR-SWR", "SMC"}:
             config.setdefault("algorithms", {}).setdefault(args.algorithm, {})["temperature"] = args.token_temperature
         else:
             value_guidance_section(config)["temperature"] = args.token_temperature
@@ -552,15 +562,28 @@ def main(args: argparse.Namespace):
             section["eta"] = args.remdm_eta
         if args.remdm_schedule is not None:
             section["schedule"] = args.remdm_schedule
+    smc_options = {"num_particles": getattr(args, "particles", None),
+                   "ess_threshold": getattr(args, "smc_ess_threshold", None),
+                   "resampling": getattr(args, "smc_resampling", None),
+                   "terminal_resample": getattr(args, "smc_terminal_resample", None)}
+    if any(value is not None for value in smc_options.values()):
+        if args.algorithm != "SMC":
+            raise ValueError("SMC options require --algorithm SMC")
+        config.setdefault("algorithms", {}).setdefault("SMC", {}).update(
+            {key: value for key, value in smc_options.items() if value is not None})
     if args.count is not None:
         config.setdefault("data", {})["count"] = int(args.count)
     value_guidance_cfg = value_guidance_section(config)
     apply_budget_overrides(config,args.algorithm,n=args.N,max_steps_multiplier=args.max_steps_multiplier,)
-    if args.algorithm in DIFFUSION_BASELINES:
+    if args.algorithm == "SMC":
+        smc_config(config)
+    elif args.algorithm in DIFFUSION_BASELINES:
         diffusion_baseline_config(config, args.algorithm)  # Validate before loading weights.
     elif args.algorithm == "BoN-MMR":
         bon_mmr_config(config)
     if args.K is not None:
+        if args.algorithm == "SMC":
+            raise ValueError("SMC uses --particles; --K belongs to value-guided candidate methods")
         value_guidance_cfg["K"] = args.K if str(args.K).lower() == "all" else int(args.K)
         if args.algorithm == "VGR-SWR":
             config.setdefault("algorithms", {}).setdefault(args.algorithm, {})["K"] = value_guidance_cfg["K"]
@@ -619,7 +642,10 @@ def main(args: argparse.Namespace):
                 verifier_config["checkpoint"] = str(checkpoint)
             verifier = load_qm9_verifier(harness=harness, device=device, **verifier_config)
             sampling_started = time.perf_counter()
-            rows = run_value_guided(task_module, harness, verifier, examples, config, args.algorithm, rank=rank)
+            if args.algorithm == "SMC":
+                rows = run_smc(task_module, harness, verifier, examples, config, rank=rank)
+            else:
+                rows = run_value_guided(task_module, harness, verifier, examples, config, args.algorithm, rank=rank)
 
         work = gather_objects({
             "sampling_seconds": time.perf_counter() - sampling_started,
@@ -642,7 +668,11 @@ def main(args: argparse.Namespace):
         metrics["sampling_seconds"] = max(item["sampling_seconds"] for item in work)
         metrics["verifier_evaluations"] = sum(item["verifier_evaluations"] for item in work)
         metrics["total_model_nfe"] = sum(float(row.get("stats", {}).get("nfe", 0)) for row in rows)
-        if args.algorithm in DIFFUSION_BASELINES:
+        if args.algorithm == "SMC":
+            metrics["sampler_config"] = smc_config(config)
+            metrics["smc_resampling_events"] = sum(row["stats"]["smc_resampling_events"] for row in rows)
+            metrics["cost_scope"] = "Model NFE with verifier rows reported separately; shared populations charged in full before their first output"
+        elif args.algorithm in DIFFUSION_BASELINES:
             metrics["sampler_config"] = diffusion_baseline_config(config, args.algorithm)
         elif args.algorithm == "BoN-MMR":
             metrics["sampler_config"] = bon_mmr_config(config)
@@ -670,6 +700,10 @@ if __name__ == "__main__":
     parser.add_argument("--steps", type=int, default=None, help="Diffusion steps / TLC-TCT forward-pass cap.")
     parser.add_argument("--token-temperature", type=float, default=None)
     parser.add_argument("--position-temperature", type=float, default=None)
+    parser.add_argument("--particles", type=int, default=None, help="SMC population size; last group may be smaller.")
+    parser.add_argument("--smc-ess-threshold", type=float, default=None)
+    parser.add_argument("--smc-resampling", choices=["systematic", "multinomial"], default=None)
+    parser.add_argument("--smc-terminal-resample", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--mmr-lambda", type=float, default=None)
     parser.add_argument("--archive-size", type=int, default=None, help="Fingerprint archive capacity; 0 keeps all. Canonical memory is unbounded.")
     parser.add_argument("--two-temperatures-mode", choices=["tlc", "tct"], default=None)

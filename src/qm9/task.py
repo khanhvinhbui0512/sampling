@@ -138,6 +138,12 @@ def default_length(example):
     return int(example.get("length", SEQ_LEN))
 
 
+def smc_context_key(example, harness):
+    """QM9 evaluation IDs are slots for the same unconditional reward task."""
+    del example, harness
+    return "qm9"
+
+
 def initial_state(example, harness):
     return [int(harness.mask_id)] * default_length(example)
 

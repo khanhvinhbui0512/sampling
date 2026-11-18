@@ -1,4 +1,24 @@
-# CARS
+# Sampling algorithms
+
+## SMC
+
+`--algorithm SMC` uses the existing MDLM transition, learned partial-state
+values and exact completed-state rewards. Each population contains only
+declared identical task contexts. Log-potential ratios update particle weights;
+ESS triggers systematic or multinomial resampling. `--particles` controls
+population size and `--steps` controls the MDLM horizon.
+
+Shared model and verifier work is charged in full before a population's first
+output row. Later rows have zero additional cost. This keeps completed-output
+prefixes from using a population before paying for its computation. The
+existing comparison tool counts model NFE; verifier rows remain separate.
+Terminal populations are coverage outputs, with no exact target-law claim.
+An optional `--smc-terminal-resample` draws from final normalized weights.
+
+See [the Vietnamese walkthrough](../../docs/SMC_VI.md) for code, CECS commands,
+cost fields and the distinction from the previous random-reveal SMC study.
+
+## CARS
 
 Run QM9 inference with:
 
