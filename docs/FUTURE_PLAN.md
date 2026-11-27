@@ -1,6 +1,6 @@
 # Testing inference-time scaling beyond QM9
 
-Section 1.2 asks whether the ability to change an earlier decision buys more correct, distinct outputs at a fixed cost. Two CECS jobs implement the first measurements. The text job runs four decoders on one LLaDA checkpoint. The maze job trains one proposal model and compares two edit policies on the same held-out boards. All runtime ranges below are planning estimates. The pilot results and checkpoint verification are pending. [Weekly report, §1.2](../../inference_time_scaling.pdf)
+Section 1.2 asks whether the ability to change an earlier decision buys more correct, distinct outputs at a fixed cost. Two CECS jobs implement the first measurements. The text job runs four decoders on one LLaDA checkpoint. The maze sweep trains a proposal for each grid and seed and compares two edit policies on paired held-out boards. Section 3 records the completed maze pilot. Runtime estimates and the feedback checkpoint verification remain provisional. [Weekly report, §1.2](../../inference_time_scaling.pdf)
 
 ## 1. Text generation with executable validity checks
 
@@ -47,24 +47,44 @@ A public child trained on a different reward supports a **transfer comparison** 
 
 ## 3. Maze repair on a learned proposal
 
-Generate connected start-to-goal tasks on 4 × 4 grids with independent wall probability 0.22, start in the upper left and goal in the lower right. A reverse BFS supplies distances and successful training demonstrations. The horizon is ten actions for **every** 4 × 4 board. Keep only boards reachable within the horizon. Board hashes assign training and evaluation partitions, and exact boards are deduplicated within each partition.
+**CECS job 1639.** Both policies reached the goal on all 16 held-out 4 × 4 boards in both conditions. Goal rate saturated at the pilot cap of 64 model rows. Left-to-right returned shorter paths and spent fewer verifier calls. Entries are means per board. Excess counts moves to first arrival minus BFS distance.
 
-Train a width-64, two-layer bidirectional Transformer on 256 training boards for 400 AdamW updates of 64 traces. Each trace samples legal actions that leave enough steps to finish, then fills unused slots with random directions. Mask with a random per-trace noise level and train cross-entropy on masked positions. The model sees the wall map and noisy path. Its four possible predictions are U, D, L and R. MASK is an input/edit symbol. Both policies load the same trained checkpoint.
+| Start | Policy | Goal rate | Excess moves | Model NFE | Verifier calls | Backward edits |
+|---|---|---:|---:|---:|---:|---:|
+| Masked | Any-position | 1.0 | 3.125 | 13.9 | 382 | 1.94 |
+| Masked | Left-to-right | 1.0 | 0.125 | 10 | 52 | — |
+| Corrupt prefix | Any-position | 1.0 | 3.0 | 11 | 283 | — |
+| Corrupt prefix | Left-to-right | 1.0 | 0.125 | 10 | 55 | 3 |
 
-Evaluate 16 held-out boards. Start each from all masks and from a partial demonstration whose first action has been replaced by an immediate boundary collision. Pair the initial path and seed across policies. Log results by initial condition.
+A dash marks a mean absent from the supplied results. The pilot scorer correctly subtracted BFS distance. The demonstrations included detours and random directions after arrival. Every first arrival earned the same reward. Any-position sampled among such routes. Left-to-right chose the highest-ranked feasible extension. The results do not quantify the contribution of each mechanism.
 
-- **Any-position VGB** considers singleton reveals and removals anywhere, with all four actions and all available positions shortlisted. It uses the learned logits, the exact uniform-completion value, parent weighting λ = 1 and backward multiplier 0.25. It stops on a successful terminal path or at its 64-row model cap.
-- **Left-to-right backtracking** ranks feasible extensions of the first mask by model probability times the same value. It stores remaining alternatives on the prefix, and pops only the last revealed action when a branch is infeasible or exhausted. A cached pop uses zero model calls. An initial invalid first move can require several pops. The exact oracle makes this a strong control.
+**Grids and training.** The sweep accepts `--grids SIDE:DENSITY:MAX_LEN ...`. Defaults are 6 × 6 at 0.30 with 17 slots, 8 × 8 at 0.34 with 23, and 10 × 10 at 0.38 with 29. Sample exactly `round(density × side²)` walls, excluding the opposite corners S and G. Require space for a shortest route and EOS, at least three distinct BFS-shortest routes, and at least two non-endpoint cul-de-sacs reachable before visiting G. Layout hashes partition training and evaluation independently of the seeds. Each board set contains distinct layouts.
 
-The value function propagates probability mass through the grid for independent uniform fills of all masks. A collision loses its mass and the first goal visit absorbs it. This oracle is exact for the stated fill distribution. Terminal grading requires a fully specified action array and simulates only through the first goal visit. Report legal path rate (including legal misses), goal-reaching rate over all returns, and mean moves to first goal minus BFS optimum **among successes**, with success count and null for no successes. Report actual denoiser rows, partial-value calls, terminal-reward calls, the final grading call, their verifier-call total, backward edits and sampling seconds. No free forced completion occurs at the cap.
+Train one width-64, two-layer masked Transformer per grid and seed on 3,000 boards for 1,200 AdamW updates of 64 traces. Sample uniformly among shortest demonstrations by weighting each next move by its number of shortest continuations. Each target occupies `max_len` slots with directions, one EOS and trailing PAD. A collision, an action after first arrival, an absent EOS or any non-PAD tail makes the output invalid. A legal path ending before G is a valid miss. For a success, excess is its number of directions before EOS minus BFS distance. A successful detour still earns full goal reward.
 
-The corner start, early corruption and exact oracle make this an intentionally narrow test. If both policies saturate, vary the corrupted position with paired seeds, then increase side length, obstacle density or tighten the NFE cap. Train a checkpoint for each new grid shape. Recheck attainable horizon, success counts and training/evaluation board disjointness before interpreting an excess-length mean.
+**Paired starts.** Use the same 216 held-out boards per size for the three training and sampling seeds (461, 462, 463). Each policy receives the same checkpoint and input per board, case and seed.
+
+| Case | Input to both policies |
+|---|---|
+| `masked` | All `max_len` slots are MASK. |
+| `corrupt_prefix` | Reveal the first half of a good path's moves (at least two). Replace the first move with a boundary collision and mask the remainder after the revealed prefix. |
+| `corrupt_early` | Start from a complete good path. Replace every direction in the first 30% of its moves, rounding up and preserving at least one suffix move. The first replacement collides. Keep all subsequent directions, EOS and PAD visible. |
+
+Only the evaluator retains the clean path and corruption boundary. Any-position can restore earlier moves while preserving the suffix. Left-to-right must pop through the suffix to change the first move. Record all pops, action-only pops and distinct originally visible suffix actions removed, so EOS and padding can be accounted for separately. Several wrong moves can leave the verifier at zero after any single removal. Whether the sampler finds the local repair under budget is an empirical question.
+
+**Search and verifier calls.** For a partial state, dynamic programming counts successful completions over the current cell and remaining tokens. Divide by six to the power of the mask count for the exact success probability under independent uniform U, D, L, R, EOS and PAD fills. Both policies use this value and binary terminal reward. Left-to-right ranks feasible next tokens by proposal probability times value. Every positive-value prefix has a feasible extension. On an infeasible prefix, the control pops one token at a time and spends no model rows on those pops.
+
+In job 1639, with `m` masks, any-position scored four reveals at each mask and one removal at each revealed position, or `4m + (10 − m)` candidate queries per model row. It also requested the current state again, checked terminal rewards repeatedly and used no cache. The new walk reuses the shared singleton VGB candidate weights with λ = γ = 1 and backward multiplier 0.25. The current value cancels in the draw. Shortlist up to three random positions per direction, score all six tokens for each reveal, and score one parent for each removal (at most 21 candidate queries per row). Set `--shortlist` to the grid's `max_len` for exhaustive positions. The maze adapter preserves positive probabilities below the generic adapter's 10⁻⁸ floor. A 10⁻³⁰⁰ sampling floor permits edits on all-zero shortlists. Both policies cache identical queries within a draw. Comparing distinct any-position candidates still incurs verifier cost.
+
+**Matched budgets.** Charge one NFE per denoiser row and one verifier call per uncached evaluation, including a fresh final grade reserved at every cap. Report `NFE + w × verifier_calls` at unit weight and at an explicit default `w = 0.25` for sensitivity. Measure sampling seconds separately. At caps 32, 64, 128, 256, 512 and 1,024, report goal rate, successes, denominator, mean actual spend, mean NFE, mean verifier calls, backward edits, lost suffix actions and mean BFS excess among affordable successes (null for zero successes). Stop on the first completed success. Budget-independent proposals allow one trajectory to supply both curves. Take its longest affordable sequence of calls, counting work spent on a partially scored shortlist. Only commit an edit after scoring its candidates. All failed and incomplete returns stay in the denominator.
+
+Under `outputs/maze/<job-id>/`, `summary.jsonl` contains per-seed and pooled curve points, and `goal-rate-*.png` plots the pooled curves by grid, case and weight. Each pooled point covers 648 board-seed draws on 216 distinct boards. `paths.jsonl` records paired inputs, output and counters at the largest cap under the cheaper weight, and the cost and outcome at every curve point. Raw counters distinguish verifier requests, cache hits, value calls, reward calls and final grading. Use the board index and seed to compare repairs on the same input.
 
 ## CECS cost and execution
 
 | Stage | Work on one RTX 5090, 4 CPUs, 24 GiB host memory | Planning estimate |
 |---|---|---|
-| Maze | 400 small training batches and 16 boards × 2 initial states × 2 policies × at most 64 inference rows | Roughly 2–15 min, 30 min allocation |
+| Maze | Nine fits of 1,200 batches and 11,664 draws (3 sizes × 3 seeds × 216 boards × 3 starts × 2 policies) | One GPU, four-hour allocation. End-to-end runtime awaits CECS measurement. |
 | Text, warm cache | 4 problems × 2 draws × 4 methods × at most 32 NFE = 1,024 denoiser rows. Base alone uses 256. BF16 weights occupy about 16 GB of the 32 GB GPU. | Assuming 0.1–0.6 s per row, roughly 2–10 min of sampling before grader and startup overhead. Allow 5–30 min warm for the job. |
 | First asset fetch | About 16 GB at an assumed 10–100 MB/s, plus small configs, tokenizer and HumanEval | Roughly 3–27 min additional, with a 90 min total text allocation |
 | Feedback comparison | Two rows × 2 decoders × 4 tasks × 2 draws × 32 NFE = at most 1,024 rows across sequential jobs | Similar warm inference scale to the four-decoder pilot, plus one model load per checkpoint. Prior training cost is separate. |

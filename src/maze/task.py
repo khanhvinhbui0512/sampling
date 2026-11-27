@@ -1,13 +1,15 @@
-"""Four-action grids with an absorbing goal and a fixed output horizon."""
+"""Four-direction grids with a first-goal path, mandatory EOS and trailing PAD."""
 
 from collections import deque
+from functools import lru_cache
 from hashlib import sha256
 from random import Random
 
 
 ACTIONS = "UDLR"
+EOS, PAD, MASK = range(len(ACTIONS), len(ACTIONS) + 3)
+SYMBOLS = ACTIONS + "E_?"
 DELTAS = ((-1, 0), (1, 0), (0, -1), (0, 1))
-MASK = len(ACTIONS)
 
 
 class Maze:
@@ -27,84 +29,123 @@ class Maze:
                 self.moves[i, j] = tuple(p if cells.get(p, "#") != "#" else None for p in neighbors)
 
         self.distance = {self.goal: 0}
+        self.shortest_routes = {self.goal: 1}
         queue = deque([self.goal])
         while queue:
             cell = queue.popleft()
             for dest in self.moves[cell]:
-                if dest is not None and dest not in self.distance:
+                if dest is None:
+                    continue
+                if dest not in self.distance:
                     self.distance[dest] = self.distance[cell] + 1
+                    self.shortest_routes[dest] = 0
                     queue.append(dest)
+                if self.distance[dest] == self.distance[cell] + 1:
+                    self.shortest_routes[dest] += self.shortest_routes[cell]
         if self.start not in self.distance:
             raise ValueError("Goal is unreachable.")
 
+    def dead_ends(self):
+        """Count cul-de-sacs accessible from the start before first arrival at G."""
+        visited = {self.start, self.goal}
+        queue = deque([self.start])
+        count = 0
+        while queue:
+            cell = queue.popleft()
+            exits = [dest for dest in self.moves[cell] if dest is not None]
+            count += len(exits) == 1 and cell != self.start
+            for dest in exits:
+                if dest not in visited:
+                    visited.add(dest)
+                    queue.append(dest)
+        return count
+
     def score(self, tokens):
-        if any(token not in range(4) for token in tokens):
-            return False, False, None
         cell = self.start
-        for length, token in enumerate(tokens, 1):
+        for length, token in enumerate(tokens):
+            if token == EOS:
+                if any(t != PAD for t in tokens[length + 1:]):
+                    break
+                success = cell == self.goal
+                return True, success, length - self.distance[self.start] if success else None
+            if token not in range(len(ACTIONS)) or cell == self.goal:
+                break
             cell = self.moves[cell][token]
             if cell is None:
-                return False, False, None
-            if cell == self.goal:
-                return True, True, length - self.distance[self.start]
-        return True, False, None
+                break
+        return False, False, None
 
-    def value(self, tokens):
-        """Probability of legal success under independent uniform fills of the masks."""
-        mass = {self.start: 1.0}
-        for token in tokens:
-            next_mass = {}
-            choices = range(4) if token == MASK else (token,)
-            for cell, weight in mass.items():
-                if cell == self.goal:
-                    next_mass[cell] = next_mass.get(cell, 0.0) + weight
-                    continue
-                for choice in choices:
-                    dest = self.moves[cell][choice]
-                    if dest is not None:
-                        next_mass[dest] = next_mass.get(dest, 0.0) + weight / len(choices)
-            mass = next_mass
-        return mass.get(self.goal, 0.0)
-
-    def demonstration(self, horizon, rng):
-        """Draw a successful trace, allowing detours whenever the horizon permits."""
+    def demonstration(self, max_len, rng):
+        """Uniformly draw a shortest route, including its terminator in max_len."""
+        if self.distance[self.start] >= max_len:
+            raise ValueError("Shortest path and EOS do not fit.")
         cell = self.start
         trace = []
-        for remaining in range(horizon - 1, -1, -1):
-            if cell == self.goal:
-                trace.append(rng.randrange(4))
-                continue
+        while cell != self.goal:
             choices = [i for i, dest in enumerate(self.moves[cell])
-                       if dest in self.distance and self.distance[dest] <= remaining]
-            action = rng.choice(choices)
+                       if self.distance.get(dest) == self.distance[cell] - 1]
+            weights = [self.shortest_routes[self.moves[cell][i]] for i in choices]
+            action, = rng.choices(choices, weights=weights)
             trace.append(action)
             cell = self.moves[cell][action]
-        return trace
+        trace.append(EOS)
+        return trace + [PAD] * (max_len - len(trace))
 
     def features(self):
         return [int(c == "#") for row in self.rows for c in row]
 
 
-def make_boards(count, side, density, seed, split):
+class CompletionValue:
+    """Exact success probability under iid uniform fills with U,D,L,R,EOS,PAD."""
+
+    def __init__(self, maze):
+        @lru_cache(maxsize=8192)
+        def count(cell, suffix):
+            # At G there is exactly one possible successful tail, EOS PAD*.
+            if len(suffix) <= maze.distance[cell]:
+                return 0
+            token, rest = suffix[0], suffix[1:]
+            if cell == maze.goal:
+                return int(token in (EOS, MASK) and all(t in (PAD, MASK) for t in rest))
+            moves = maze.moves[cell]
+            if token == MASK:
+                return sum(count(dest, rest) for dest in moves if dest is not None)
+            if token in range(len(ACTIONS)) and moves[token] is not None:
+                return count(moves[token], rest)
+            return 0
+
+        self.count = count
+        self.start = maze.start
+
+    def __call__(self, tokens):
+        return self.count(self.start, tuple(tokens)) / MASK ** tokens.count(MASK)
+
+
+def make_boards(count, side, density, seed, split, max_len):
     if side < 2 or count < 1 or not 0 <= density < 1 or split not in {"train", "eval"}:
         raise ValueError("Invalid grid or split parameters.")
+    walls = round(density * side * side)
+    if max_len < 2 * (side - 1) + 1 or walls > side * side - 2:
+        raise ValueError("Cannot fit the requested walls or shortest path plus EOS.")
     rng = Random(seed)
     boards = []
     seen = set()
-    horizon = 2 * (side - 1) + 4
     for _ in range(max(10000, count * 500)):
-        grid = [["#" if rng.random() < density else "." for _ in range(side)] for _ in range(side)]
-        grid[0][0], grid[-1][-1] = "S", "G"
-        rows = tuple("".join(row) for row in grid)
-        held_out = sha256("".join(rows).encode()).digest()[0] % 5 == 0
-        if rows in seen or held_out != (split == "eval"):
+        grid = ["."] * (side * side)
+        for pos in rng.sample(range(1, len(grid) - 1), walls):
+            grid[pos] = "#"
+        grid[0], grid[-1] = "S", "G"
+        layout = "".join(grid)
+        held_out = sha256(layout.encode()).digest()[0] % 5 == 0
+        if held_out != (split == "eval") or layout in seen:
             continue
-        seen.add(rows)
+        rows = [layout[i:i + side] for i in range(0, len(grid), side)]
         try:
             maze = Maze(rows)
         except ValueError:
             continue
-        if maze.distance[maze.start] <= horizon:
+        if maze.distance[maze.start] < max_len and maze.shortest_routes[maze.start] >= 3 and maze.dead_ends() >= 2:
+            seen.add(layout)
             boards.append(maze)
             if len(boards) == count:
                 return boards
