@@ -145,6 +145,27 @@ Under `outputs/maze/<job-id>/`, `summary.jsonl` contains per-seed and pooled cur
 
 From the repository root with the CECS log directory in place, run `sbatch src/maze/cecs_v2.sbatch`. Under `outputs/cecs/maze_v2/$SLURM_JOB_ID/`, `summary.json` and `table.txt` contain arm means, paired contrasts and the primary decision. `boards.jsonl` retains the paired inputs, first discovery of each accepted route and cumulative counters. The job runs CPU tests before training. With 64 boards the sweep uses 147,456 inference rows and three fits. Budget roughly 0.5–2 hours on one RTX 5090 assuming 5–35 ms per inference row plus training and setup. This estimate awaits CECS stage timings.
 
+### Protocol v2.1 — pre-registered addendum
+
+**Hypothesis.** Remembering paths across attempts will help VGB find more distinct suffix-preserving goal paths than constrained L2R with the same accepted-path memory at 128 model NFE. On QM9, Round 4 VGB-Tree matched Momentum's distinct passes at about 66% of its model NFE. The maze experiment applies the three memory mechanisms to the v2 maze walk. [Round 4](TREE_BACKTRACK.md#round-4)
+
+**Pairing.** Rerun the three v2 arms and add the two arms below. Use the same first 64 eligible 10 × 10 boards, damage, locked suffix, draw seeds, proposal seeds 461–463 and checkpoints as v2. Each board/seed/arm starts with empty memory and keeps it across attempts and budget readings. Only selected, graded paths enter the archive.
+
+| New arm | Search and duplicate handling |
+|---|---|
+| `vgb_tree` | Use the v2 any-position kernel. On a repeated accepted direction string, retain the completed state. Its next ordinary VGB edit can only remask a mutable slot. A new goal enters the archive and starts a fresh attempt. For a partial candidate with at least one valid completion, count compatible archived paths. If that count equals its exact number of valid completions, divide its raw completion value by one plus the count. Apply this penalty after reading the raw value, including on cache hits. |
+| `l2r_constrained_excl` | Use the v2 constrained prefix draw and the same archive. Reject a repeated accepted direction string and resample from the fully masked prefix. Keep the v2 extension weights. |
+
+**Cost.** Both new arms cache model logits and raw verifier answers by exact token state within the stream, including the locked suffix. Terminal grading reuses the exact goal reward. Each hit is free and counted. The caps of 32, 128 and 256 apply to physical model rows. Include all subsequent cached edits through the next model miss at each cap. End a stream once all suffix-compatible routes have been found or after 256 consecutive edits using cached logits, so a closed cycle of free edits terminates. Carry its observed counts and actual spend forward to larger caps. Report cumulative attempts, accepted and distinct paths, duplicate rejections, duplicate-triggered remasks, model and verifier hits, actual calls and both stopping indicators. Record the physical model NFE of each first discovery.
+
+**Decision.** The single primary contrast is `vgb_tree` minus `l2r_constrained_excl` in distinct paths per board at 128 NFE. Use v2's paired board bootstrap with all three seeds together, 2,000 resamples, seed 1901 and a percentile 95% interval. A lower endpoint above zero supports VGB-Tree. An upper endpoint below zero favors constrained L2R with exclusion. An interval touching or crossing zero is inconclusive. Also report Tree minus plain constrained L2R and Tree minus v2 VGB, and show every contrast at all three caps.
+
+Run `sbatch src/maze/cecs_v21.sbatch` from the CECS checkout. The job runs the maze CPU tests first, reuses each available `maze-<seed>.pt` from `MAZE_V2_DIR` (default `outputs/cecs/maze_v2/1677`) and trains any missing seed with the v2 settings. Read `boards.jsonl`, `summary.json` and `table.txt` under `outputs/cecs/maze_v21/$SLURM_JOB_ID/`.
+
+### Protocol v2 results (CECS job 1677)
+
+On 64 boards and three seeds, constrained L2R found 4.85 distinct suffix-preserving goal paths per board at 128 NFE, VGB found 2.08 and L2R regenerate found 1.95. VGB accepted 19.6 paths per board, including repeats. The pre-registered v2 decision favors constrained L2R.
+
 ## CECS cost and execution
 
 | Stage | Work on one RTX 5090, 4 CPUs, 24 GiB host memory | Planning estimate |

@@ -20,6 +20,10 @@ BOARD_SEED, POOL_SIZE, BOARD_LIMIT = 1901, 216, 64
 SEEDS = (461, 462, 463)
 TRAIN_BOARDS, TRAIN_STEPS = 3000, 1200
 ARMS = ("l2r_regenerate", "l2r_constrained", "vgb")
+CONTRASTS = (("vgb", "l2r_constrained"), ("vgb", "l2r_regenerate"),
+             ("l2r_constrained", "l2r_regenerate"))
+ARM_LABELS = {"vgb": "VGB", "vgb_tree": "VGB-Tree", "l2r_constrained": "constrained L2R",
+              "l2r_constrained_excl": "constrained L2R with exclusion"}
 BUDGETS, PRIMARY_BUDGET = (32, 128, 256), 128
 BOOTSTRAPS = 2000
 
@@ -65,8 +69,17 @@ def sample_extension(state, oracle, proposal):
     return child
 
 
+def curve_point(budget, calls, completed, raw_goals, accepted, first_hits, early_remasks):
+    return dict(budget=budget, model_nfe=calls["model"], completed=completed,
+                raw_goals=raw_goals, accepted=accepted, distinct=len(first_hits),
+                any_accepted=bool(first_hits), early_remasks=early_remasks,
+                value_calls=calls["value"], reward_calls=calls["reward"],
+                grading_calls=calls["grade"],
+                verifier_calls=calls["value"] + calls["reward"] + calls["grade"])
+
+
 @torch.inference_mode()
-def run_stream(model, repair, arm, draw_seed, budgets):
+def run_stream(model, repair, arm, draw_seed, budgets, *, report_cache_hits=False):
     if arm not in ARMS or not budgets or list(budgets) != sorted(set(budgets)) or budgets[0] < 1:
         raise ValueError("Expected a protocol arm and increasing positive NFE caps.")
     torch.manual_seed(draw_seed)
@@ -101,22 +114,20 @@ def run_stream(model, repair, arm, draw_seed, budgets):
         if step in budgets:
             if calls["model"] != step:
                 raise RuntimeError("Model-row count differs from the number of edit steps.")
-            curve.append(dict(budget=step, model_nfe=calls["model"], completed=calls["grade"],
-                              raw_goals=raw_goals, accepted=accepted, distinct=len(first_hits),
-                              any_accepted=bool(first_hits), early_remasks=early_remasks,
-                              value_calls=calls["value"], reward_calls=calls["reward"],
-                              grading_calls=calls["grade"],
-                              verifier_calls=calls["value"] + calls["reward"] + calls["grade"]))
+            point = curve_point(step, calls, calls["grade"], raw_goals, accepted, first_hits, early_remasks)
+            if report_cache_hits:
+                point["verifier_cache_hits"] = oracle.requests - calls["value"] - calls["reward"]
+            curve.append(point)
     oracle.completion.count.cache_clear()
     return dict(board_index=repair.index, arm=arm, draw_seed=draw_seed, curve=curve,
                 first_hit_nfe=first_hits)
 
 
-def summarize(rows, budgets, seeds):
+def summarize(rows, budgets, seeds, *, arms=ARMS, comparisons=CONTRASTS):
     """Average seeds within boards; use the same resampled boards in every contrast."""
     streams = {(r["board_index"], r["seed"], r["arm"]): r["curve"] for r in rows}
     boards = sorted({r["board_index"] for r in rows})
-    if not boards or len(streams) != len(rows) or len(rows) != len(boards) * len(seeds) * len(ARMS):
+    if not boards or len(streams) != len(rows) or len(rows) != len(boards) * len(seeds) * len(arms):
         raise ValueError("Expected one complete set of paired streams per board.")
     resamples = torch.randint(len(boards), (BOOTSTRAPS, len(boards)),
                               generator=torch.Generator().manual_seed(BOARD_SEED))
@@ -124,16 +135,17 @@ def summarize(rows, budgets, seeds):
     means, contrasts = [], []
     for index, budget in enumerate(budgets):
         distinct = {}
-        for arm in ARMS:
+        for arm in arms:
             points = [streams[b, s, arm][index] for b in boards for s in seeds]
-            if any(p["budget"] != budget or p["model_nfe"] != budget for p in points):
+            if any(p["budget"] != budget or not 0 <= p["model_nfe"] <= budget or
+                   (p["model_nfe"] < budget and not (p.get("exhausted") or p.get("cache_stalled")))
+                   for p in points):
                 raise ValueError("Paired streams have mismatched NFE.")
             means.append(dict(arm=arm, budget=budget,
                               **{k: mean(p[k] for p in points) for k in points[0] if k != "budget"}))
             counts = torch.tensor([p["distinct"] for p in points], dtype=torch.float64)
             distinct[arm] = counts.reshape(len(boards), len(seeds))
-        for arm, control in (("vgb", "l2r_constrained"), ("vgb", "l2r_regenerate"),
-                             ("l2r_constrained", "l2r_regenerate")):
+        for arm, control in comparisons:
             paired = distinct[arm] - distinct[control]
             board_sums = paired.sum(dim=1)
             bootstrap_means = board_sums[resamples].mean(dim=1) / len(seeds)
@@ -143,37 +155,47 @@ def summarize(rows, budgets, seeds):
     return means, contrasts
 
 
-def primary_decision(contrasts):
+def primary_decision(contrasts, arm="vgb", control="l2r_constrained"):
     primary = next(p for p in contrasts
-                   if p["budget"] == PRIMARY_BUDGET and p["arm"] == "vgb" and p["control"] == "l2r_constrained")
+                   if p["budget"] == PRIMARY_BUDGET and p["arm"] == arm and p["control"] == control)
     lo, hi = primary["ci95"]
     if lo > 0:
-        return "supports VGB"
+        return f"supports {ARM_LABELS[arm]}"
     if hi < 0:
-        return "favors constrained L2R"
+        return f"favors {ARM_LABELS[control]}"
     return "inconclusive"
 
 
 def format_table(summary):
-    lines = [f"Maze v2 | {summary['evaluated_boards']} boards evaluated | "
+    title = summary["protocol"].replace("maze-", "Maze ")
+    width = max(16, max(len(p["arm"]) for p in summary["means"]))
+    nfe_decimals = 1 if "primary_arm" in summary else 0
+    lines = [f"{title} | {summary['evaluated_boards']} boards evaluated | "
              f"{summary['eligible_boards']}/{summary['pool_size']} eligible | seeds {summary['seeds']}",
              "Means per board and seed. Any = fraction with an accepted path.",
-             "  B  arm              distinct    any  complete  raw_goal  accepted    NFE   value  reward  grade  verifier  early_remasks"]
+             f"  B  {'arm':{width}} distinct    any  complete  raw_goal  accepted    NFE   value  reward  grade  verifier  early_remasks"]
     for p in summary["means"]:
-        lines.append(f"{p['budget']:3}  {p['arm']:16} {p['distinct']:7.2f} {p['any_accepted']:6.3f}"
-                     f" {p['completed']:9.2f} {p['raw_goals']:9.2f} {p['accepted']:9.2f} {p['model_nfe']:6.0f}"
+        lines.append(f"{p['budget']:3}  {p['arm']:{width}} {p['distinct']:7.2f} {p['any_accepted']:6.3f}"
+                     f" {p['completed']:9.2f} {p['raw_goals']:9.2f} {p['accepted']:9.2f} {p['model_nfe']:6.{nfe_decimals}f}"
                      f" {p['value_calls']:7.1f} {p['reward_calls']:7.1f} {p['grading_calls']:6.1f}"
                      f" {p['verifier_calls']:9.1f} {p['early_remasks']:14.2f}")
-    lines.extend(["", "  B  arm               control           arm minus control (distinct paths), paired board 95% CI"])
+    lines.extend(["", f"  B  {'arm':{width}}  {'control':{width}}  arm minus control (distinct paths), paired board 95% CI"])
     for p in summary["contrasts"]:
         lo, hi = p["ci95"]
-        lines.append(f"{p['budget']:3}  {p['arm']:16}  {p['control']:16} "
+        lines.append(f"{p['budget']:3}  {p['arm']:{width}}  {p['control']:{width}} "
                      f"{p['mean_difference']:+.3f} [{lo:+.3f}, {hi:+.3f}]")
-    lines.append(f"Primary at {summary['primary_budget']} NFE vs constrained L2R: {summary['decision']}")
+    if "duplicates_rejected" in summary["means"][0]:
+        lines.extend(["", "  B  arm                    edits  model_hits  verifier_hits  duplicates  duplicate_remasks  exhausted  stalled"])
+        for p in summary["means"]:
+            lines.append(f"{p['budget']:3}  {p['arm']:21} {p['edit_steps']:6.1f} {p['model_cache_hits']:11.1f}"
+                         f" {p['verifier_cache_hits']:14.1f} {p['duplicates_rejected']:11.1f}"
+                         f" {p['duplicate_backtracks']:18.1f} {p['exhausted']:10.3f} {p['cache_stalled']:8.3f}")
+    control = ARM_LABELS[summary["primary_control"]]
+    lines.append(f"Primary at {summary['primary_budget']} NFE vs {control}: {summary['decision']}")
     return "\n".join(lines) + "\n"
 
 
-def evaluate(out, device="cuda"):
+def evaluate(out, device="cuda", *, arms=ARMS, comparisons=CONTRASTS, sampler=run_stream, protocol="maze-v2"):
     pool = make_boards(POOL_SIZE, SIDE, DENSITY, BOARD_SEED, "eval", HORIZON)
     eligible = list(eligible_repairs(pool, HORIZON, BOARD_SEED))
     repairs = eligible[:BOARD_LIMIT]
@@ -192,22 +214,25 @@ def evaluate(out, device="cuda"):
             model.to(device).eval()
             for repair in repairs:
                 draw_seed = Random(f"maze-v2/draw/{seed}/{repair.index}").getrandbits(63)
-                for arm in ARMS:
-                    row = run_stream(model, repair, arm, draw_seed, BUDGETS)
+                for arm in arms:
+                    row = sampler(model, repair, arm, draw_seed, BUDGETS)
                     row.update(seed=seed, board=repair.maze.rows, draft=decode(repair.draft),
                                cut=repair.cut, compatible_routes=repair.compatible_routes)
                     stream.write(json.dumps(row) + "\n")
                     rows.append(row)
                 stream.flush()
             print(f"Evaluated seed {seed} on {len(repairs)} paired boards.", flush=True)
-    means, contrasts = summarize(rows, BUDGETS, SEEDS)
-    summary = dict(protocol="maze-v2", side=SIDE, density=DENSITY, horizon=HORIZON,
+    means, contrasts = summarize(rows, BUDGETS, SEEDS, arms=arms, comparisons=comparisons)
+    primary_arm, primary_control = comparisons[0]
+    summary = dict(protocol=protocol, side=SIDE, density=DENSITY, horizon=HORIZON,
                    board_seed=BOARD_SEED, pool_size=len(pool), eligible_boards=len(eligible),
                    evaluated_boards=len(repairs), seeds=SEEDS, train_boards=TRAIN_BOARDS,
                    train_steps=TRAIN_STEPS, budgets=BUDGETS, bootstrap_draws=BOOTSTRAPS,
                    bootstrap_seed=BOARD_SEED, means=means, contrasts=contrasts,
-                   primary_budget=PRIMARY_BUDGET, primary_control="l2r_constrained",
-                   decision=primary_decision(contrasts))
+                   primary_budget=PRIMARY_BUDGET, primary_control=primary_control,
+                   decision=primary_decision(contrasts, primary_arm, primary_control))
+    if protocol != "maze-v2":
+        summary["primary_arm"] = primary_arm
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     table = format_table(summary)
     (out / "table.txt").write_text(table, encoding="utf-8")
