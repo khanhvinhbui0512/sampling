@@ -12,8 +12,8 @@ import time
 
 import torch
 
-from src.algorithms.algorithm_utils import sample_grouped_choices
-from src.algorithms.vgb_candidates import build_state_value_candidates
+from ._kernels.algorithm_utils import sample_grouped_choices
+from ._kernels.vgb_candidates import build_state_value_candidates
 from .model import MazeMDM
 from .task import ACTIONS, EOS, MASK, SYMBOLS, CompletionValue, make_boards
 
@@ -101,6 +101,9 @@ class Cost:
 class PathOracle:
     """One cache per board, policy and start. The final grade bypasses it."""
 
+    # Preserve exact completion probabilities until the sampler computes log weights.
+    VERIFIER_VALUE_FLOOR = 0.0
+
     def __init__(self, maze, cost):
         self.maze = maze
         self.cost = cost
@@ -117,8 +120,6 @@ class PathOracle:
         self.requests += 1
         return self.cache[key]
 
-    # Use the shared kernel's batch verifier interface for partial states. Its
-    # generic task.state_value adapter floors positive probabilities at 1e-8.
     def values(self, examples, states, harness):
         return [self.query(state) for state in states]
 

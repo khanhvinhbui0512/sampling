@@ -1,3 +1,4 @@
+from importlib import import_module
 from io import StringIO
 from itertools import product
 import json
@@ -5,11 +6,13 @@ import math
 from pathlib import Path
 import random
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import torch
 
-from src.algorithms.algorithm_utils import values_for_states
+from ._kernels.algorithm_utils import values_for_states
 from .model import MazeMDM, masked_loss
 from .pilot import BudgetExhausted, Cost, PathOracle, Proposal, any_position, evaluate, initial_path, run_case
 from .sweep import grid_spec, plot_curves, write_curves
@@ -116,8 +119,10 @@ class MazeTests(unittest.TestCase):
         maze = Maze(["S.G"])
         cost = Cost([3], 1)
         oracle = PathOracle(maze, cost)
+        proposal = Proposal(FlatModel(), maze, cost)
         state = [R, R, EOS] + [MASK] * 15
-        value, = values_for_states(oracle, None, oracle, [None], [state], {"stop_on_eos": False})
+        config = {"stop_on_eos": False}
+        value, = values_for_states(oracle, proposal, oracle, [None], [state], config)
         self.assertEqual(value, 1 / MASK ** 15)
         self.assertEqual(oracle.query(state), value)
         self.assertEqual(cost.counts["value"], 1)
@@ -126,6 +131,10 @@ class MazeTests(unittest.TestCase):
         with self.assertRaises(BudgetExhausted):
             oracle.query([U, R, EOS])
         self.assertEqual(cost.counts["reward"], 1)
+
+        # A verifier using the shared default still gets the original floor.
+        default_verifier = SimpleNamespace(values=oracle.values)
+        self.assertEqual(values_for_states(oracle, proposal, default_verifier, [None], [state], config), [1e-8])
 
     def test_curves_equal_independent_hard_stops(self):
         maze = Maze(["S.", ".G"])
@@ -170,6 +179,18 @@ class MazeTests(unittest.TestCase):
                 self.assertIsNone(point["mean_excess_on_success"])
         with TemporaryDirectory() as directory:
             path = Path(directory) / "curves.png"
+            data_path = path.with_suffix(".json")
+            with patch.dict("sys.modules", {"matplotlib": None, "matplotlib.figure": None}):
+                with self.assertLogs(plot_curves.__module__, level="WARNING") as notice:
+                    plot_curves(points, path)
+            self.assertFalse(path.exists())
+            self.assertEqual(json.loads(data_path.read_text(encoding="utf-8")), points)
+            self.assertIn(str(data_path), notice.output[0])
+
+            try:
+                import_module("matplotlib.figure")
+            except ImportError:
+                return
             plot_curves(points, path)
             self.assertEqual(path.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
 

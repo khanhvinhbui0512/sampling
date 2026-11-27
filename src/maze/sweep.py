@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import logging
 from pathlib import Path
 
 from .model import train
@@ -28,7 +29,18 @@ def write_curves(stream, rows, grid, seeds):
 
 
 def plot_curves(records, path):
-    from matplotlib.figure import Figure
+    try:
+        from matplotlib.figure import Figure
+    except ImportError as error:
+        data_path = Path(path).with_suffix(".json")
+        with data_path.open("w", encoding="utf-8") as stream:
+            json.dump(records, stream, indent=2)
+            stream.write("\n")
+        logging.getLogger(__name__).warning(
+            "Skipping %s because matplotlib is unavailable (%s). Wrote curve data to %s.",
+            path, error, data_path,
+        )
+        return
 
     weights = sorted({r["verifier_weight"] for r in records}, reverse=True)
     budgets = sorted({r["budget"] for r in records})
