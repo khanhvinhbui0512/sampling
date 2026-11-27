@@ -1,15 +1,18 @@
+import json
 import math
 import random
 import sys
 import unittest
 from collections import Counter
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import torch
 
 from src.algorithms.config import ALGORITHMS, apply_budget_overrides, tree_backtrack_config
-from src.algorithms.tree_backtrack import sample_tree_backtrack
+from src.algorithms.tree_backtrack import iter_tree_samples, sample_tree_backtrack
 
 
 class Harness:
@@ -285,6 +288,115 @@ class TreeBacktrackTests(unittest.TestCase):
         self.assertEqual(sample_tree_backtrack(Harness(), Task, []), [])
 
 
+class AnytimeTreeTests(unittest.TestCase):
+    def test_paid_batches_at_every_yield_and_exact_per_slot_caps(self):
+        class BatchedHarness(Harness):
+            def logits_batch(self, prompts, states):
+                widths.append(len(states))
+                return super().logits_batch(prompts, states)
+
+        random.seed(37)
+        widths = []
+        h, v = BatchedHarness(), Verifier()
+        examples = [{"initial_state": [0] * 4}] * 5
+        by_slot = [0] * len(examples)
+        outputs, ends = [], []
+        model = verifier = 0
+        for s in iter_tree_samples(h, Task, examples, v, {"budget": 4, "frontier_batch_size": 3}):
+            stats = s["stats"]
+            by_slot[s["slot"]] += stats["nfe"]
+            model += stats["nfe"]
+            verifier += stats["verifier_nfe"]
+            self.assertEqual((model, verifier), (len(h.calls), sum(map(len, v.batches))))
+            if stats["tree_event"] == "pass":
+                outputs.append(s["output"])
+            else:
+                ends.append(stats)
+        self.assertEqual(by_slot, [4, 4, 4, 3, 0])
+        self.assertEqual(len(set(outputs)), 16)
+        self.assertEqual(len(outputs), 16)
+        self.assertEqual(len(set(h.calls)), 15)
+        self.assertEqual(verifier, 14)
+        self.assertGreater(max(widths), 1)
+        self.assertLessEqual(max(widths), 3)
+        self.assertEqual(sum(s["model_batches"] for s in ends), len(widths))
+        self.assertEqual(sum(s["verifier_batches"] for s in ends), len(v.batches))
+        self.assertEqual([s["exhausted"] for s in ends], [False, False, False, True, True])
+
+    def test_value_priority_and_unsuccessful_tail_charged_in_order(self):
+        h, v = Harness(), Verifier({(1, 0): 1e-8})
+        with patch("src.algorithms.tree_backtrack.random.expovariate", return_value=1.0):
+            rows = sample_tree_backtrack(h, Task, [{"goal": "BA", "initial_state": [0, 0]}], v, {"budget": 3})
+        self.assertEqual(h.calls, [(0, 0), (2, 0), (1, 0)])
+        self.assertEqual([s["output"] for s in rows], ["BA", ""])
+        self.assertEqual([(s["stats"]["nfe"], s["stats"]["verifier_nfe"]) for s in rows], [(2, 2), (1, 0)])
+        self.assertEqual(rows[-1]["stats"]["scorer_evaluations"], 4)
+
+    def test_budget_one_resumes_prefix_and_respects_context_isolation(self):
+        h = Harness()
+        examples = [{"initial_state": [1, 0, 0], "prompt": prompt} for prompt in ("x", "y", "x")]
+        rows = sample_tree_backtrack(h, Task, examples, Verifier(), {"budget": 1, "shortlist": 1})
+        self.assertEqual(h.calls, [(1, 0, 0), (1, 0, 0), (1, 1, 0)])
+        self.assertEqual([(s["slot"], s["output"]) for s in rows], [(0, ""), (1, ""), (2, "AAA"), (2, "")])
+        rows = sample_tree_backtrack(h, Task, [{"initial_state": [1]}] * 2, Verifier(), {"budget": 1})
+        self.assertEqual([s["output"] for s in rows], ["A", "", ""])
+        self.assertEqual([s["stats"]["nfe"] for s in rows], [0, 0, 0])
+
+    def test_low_rank_eos_finishes_suffix_pad_continues(self):
+        h = Harness((-math.inf, 0.0, -2.0, -30.0))
+        h.tokenizer = SimpleNamespace(eos_token_id=None, sep_token="<eos>", sep_token_id=3, pad_token_id=2)
+        rows = sample_tree_backtrack(h, Task, [{"initial_state": [0, 0, 1]}], Verifier(),
+                                     {"budget": 8, "shortlist": 1})
+        self.assertEqual(set(h.calls), {(0, 0, 1), (1, 0, 1), (2, 0, 1)})
+        states = [s["state"] for s in rows if s["state"] is not None]
+        self.assertIn((3, 2, 1), states)
+        self.assertIn((2, 3, 1), states)
+        self.assertTrue(all(state[-1] == 1 for state in states))
+
+    def test_qm9_ledger_aliases_unfiltered_sizes_and_summary(self):
+        from jobs.summarize_tree_round3 import summarize_run
+        from src.qm9 import task, utils
+        with patch.dict(sys.modules, {"utils": utils}):
+            from src.qm9.inference import run_tree_backtrack
+
+        class SmilesHarness(Harness):
+            eos_id = 5
+
+            def decode_state(self, state):
+                return ("", "OCC", "CCO", "C" * 10, "C", "")[state[0]]
+
+        cfg = {"algorithms": {"Tree-Backtrack": {"budget": 32}}}
+        examples = [{"id": f"qm9-val-{i}", "length": 1} for i in range(2)]
+        # Methane is a valid nonpass at this threshold. Ethanol and decane pass.
+        with TemporaryDirectory() as directory, patch.object(task, "REWARD_THRESHOLD", 0.4):
+            ledger = Path(directory) / "tree.jsonl"
+            rows = run_tree_backtrack(task, SmilesHarness((-math.inf,) + (0.0,) * 5), Verifier(), examples, cfg, ledger)
+            persisted = [json.loads(line) for line in ledger.read_text().splitlines()]
+            self.assertEqual(json.loads(json.dumps(rows)), persisted)
+        self.assertEqual([r["heavy_atoms"] for r in rows], [3, 10, None, None])
+        self.assertEqual([r["stats"]["nfe"] for r in rows], [1, 0, 0, 0])
+        metrics = dict(algorithm="Tree-Backtrack", sampler_config=tree_backtrack_config(cfg), seed=1,
+                       num_samples=2, num_slots=2, num_records=4, total_model_nfe=1, verifier_evaluations=0,
+                       verifier_nfe=0, sampling_seconds=1, unique_valid_pass95=2, u95_le9=1, model_batches=1,
+                       verifier_batches=0, scorer_evaluations=5, canonical_duplicates=1, invalid_leaves=1)
+        summary, curve = summarize_run("tree_b32", persisted, metrics, 1, 2, 32)
+        self.assertEqual(summary["heavy_atom_histogram_valid_scored_leaves"], '{"1": 1, "3": 2, "10": 1}')
+        self.assertEqual(curve.prefix("model", 1), (1, 2, 1))
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            summarize_run("tree_b32", rows[:-1], metrics, 1, 2, 32)
+        persisted[0]["stats"]["nfe"] = 0
+        with self.assertRaisesRegex(ValueError, "model row charges"):
+            summarize_run("tree_b32", persisted, metrics, 1, 2, 32)
+
+    def test_frontier_config_validation(self):
+        for options in ({"budget": 0}, {"budget": True}, {"frontier_batch_size": -1},
+                        {"frontier_temperature": math.inf}, {"budget": 2, "exclusion": False},
+                        {"budget": 2, "cache": False}, {"budget": 2, "backtracking": True},
+                        {"budget": 2, "reveal_policy": "confidence"}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                tree_backtrack_config({"algorithms": {"Tree-Backtrack": options}})
+
+
 class VerifierLoggingTests(unittest.TestCase):
     def test_guided_logging_preserves_batches_rows_and_rng(self):
         from src.qm9 import utils
@@ -359,6 +471,30 @@ class VerifierLoggingTests(unittest.TestCase):
 
 
 class SizeMetricTests(unittest.TestCase):
+    def test_round3_gate_checks_early_crossings_both_axes_and_a_stopped_sampler(self):
+        from jobs.summarize_tree_round3 import CoverageCurve, evaluate_axis, matched_curve
+
+        momentum = CoverageCurve()
+        for count in (1, 2, 3):
+            momentum.append(2, 0, count, count)
+        tree = CoverageCurve()
+        tree.append(2, 1, 1, 1)
+        for count in (2, 3, 4):
+            tree.append(0, 0, count, count)
+
+        model = list(matched_curve("tree", tree, momentum, "model"))
+        self.assertTrue(evaluate_axis(model)[0])
+        self.assertEqual(model[-1]["candidate_used"], 2)
+        self.assertEqual(model[-1]["ceiling"], 6)
+        self.assertFalse(model[-1]["within_common_spend"])
+        adjusted = list(matched_curve("tree", tree, momentum, "adjusted"))
+        self.assertFalse(evaluate_axis(adjusted)[0])
+        self.assertEqual(next(p["margin"] for p in adjusted if p["ceiling"] == 2), -1)
+        common = next(p for p in adjusted if p["common_endpoint"])
+        self.assertEqual((common["ceiling"], common["candidate_u95_le9"]), (2.1367, 4))
+        self.assertGreater(adjusted[-1]["margin"], 0)
+        self.assertFalse(evaluate_axis(list(matched_curve("tie", momentum, momentum, "model")))[0])
+
     def test_oversized_duplicate_and_invalid_rows_still_consume_prefix_budget(self):
         from jobs.summarize_tree_backtrack import matched_prefixes, summarize_arm
 

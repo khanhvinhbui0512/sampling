@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 import argparse
 from collections import Counter
+from pathlib import Path
 import inspect
 import json
 import math
@@ -31,7 +32,7 @@ from src.algorithms.vgb import sample_vgb
 from src.algorithms.vgb_momentum import sample_vgb_momentum
 from src.algorithms.vgr import sample_vgr
 from src.algorithms.smc import sample_smc
-from src.algorithms.tree_backtrack import sample_tree_backtrack
+from src.algorithms.tree_backtrack import iter_tree_samples
 # from tasks import evaluate_rows, load_harness, load_task_module, load_verifier, normalize_task_name
 from utils import (
     add_nfe_metrics,
@@ -425,15 +426,41 @@ def run_smc(task_module, harness, verifier, examples, config, rank=0):
             for example, sample in zip(examples, samples)]
 
 
-def run_tree_backtrack(task_module, harness, verifier, examples, config):
+def _tree_rows(task_module, harness, verifier, examples, cfg):
     from rdkit import Chem
 
-    samples = sample_tree_backtrack(harness, task_module, examples, verifier, tree_backtrack_config(config))
-    rows = [build_row(task_module, example, harness, sample["output"], sample["state"], sample["stats"],
-                      qm9_info=sample.get("info")) for example, sample in zip(examples, samples)]
-    for row in rows:
-        row["heavy_atoms"] = Chem.MolFromSmiles(row["canonical_smiles"]).GetNumHeavyAtoms() if row["valid"] else None
-    return rows
+    def score_leaf(example, output):
+        info = task_module.row_info(example, output)
+        if info["valid"]:
+            info["heavy_atoms"] = Chem.MolFromSmiles(info["canonical_smiles"]).GetNumHeavyAtoms()
+        return info
+
+    samples = iter_tree_samples(harness, task_module, examples, verifier, cfg, score_leaf=score_leaf)
+    for i, sample in enumerate(samples):
+        info = sample.get("info")
+        if sample["stats"].get("tree_event") == "slot_end":
+            info = dict(smiles="", canonical_smiles="", qed=0., valid=False, pass95=False, reward=0.)
+        row = build_row(task_module, examples[sample.get("slot", i)], harness, sample["output"],
+                        sample["state"], sample["stats"], qm9_info=info)
+        if "heavy_atoms" not in row:
+            row["heavy_atoms"] = Chem.MolFromSmiles(row["canonical_smiles"]).GetNumHeavyAtoms() if row["valid"] else None
+        yield row
+
+
+def run_tree_backtrack(task_module, harness, verifier, examples, config, ledger_path=None):
+    rows = _tree_rows(task_module, harness, verifier, examples, tree_backtrack_config(config))
+    if ledger_path is None:
+        return list(rows)
+    path = Path(ledger_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    completed = []
+    with path.open("w", encoding="utf-8") as ledger:
+        for row in rows:
+            ledger.write(json.dumps(row, sort_keys=True) + "\n")
+            if row["stats"]["tree_event"] == "slot_end":
+                ledger.flush()
+            completed.append(row)
+    return completed
 
 
 class _CountingVerifier:
@@ -551,8 +578,6 @@ def collect_rows(rows, output, dist_info):
 
 
 def main(args: argparse.Namespace):
-    from pathlib import Path
-
     import task as task_module
     from harness import load as load_qm9_harness
     from utils import load_config, repo_root
@@ -623,7 +648,7 @@ def main(args: argparse.Namespace):
         config.setdefault("algorithms", {}).setdefault("SMC", {}).update(
             {key: value for key, value in smc_options.items() if value is not None})
     tree_options = {key: getattr(args, f"tree_{key}", None)
-                    for key in ("cache", "exclusion", "backtracking", "reveal_policy", "backtrack_trigger")}
+                    for key in ("cache", "exclusion", "backtracking", "reveal_policy", "backtrack_trigger", "budget")}
     if any(value is not None for value in tree_options.values()):
         if args.algorithm != "Tree-Backtrack":
             raise ValueError("Tree search options require --algorithm Tree-Backtrack")
@@ -682,6 +707,9 @@ def main(args: argparse.Namespace):
 
         rank = int(dist_info["rank"])
         verifier = None
+        anytime = args.algorithm == "Tree-Backtrack" and tree_backtrack_config(config)["budget"] is not None
+        if anytime:
+            output = resolve_output(config, task_name, args.algorithm, args.stage)
         sampling_started = time.perf_counter()
         if args.algorithm == "Base":
             rows = run_base(task_module, harness, examples, config, rank=rank)
@@ -707,7 +735,8 @@ def main(args: argparse.Namespace):
             if args.algorithm == "SMC":
                 rows = run_smc(task_module, harness, verifier, examples, config, rank=rank)
             elif args.algorithm == "Tree-Backtrack":
-                rows = run_tree_backtrack(task_module, harness, verifier, examples, config)
+                rows = run_tree_backtrack(task_module, harness, verifier, examples, config,
+                                          ledger_path=output if anytime else None)
             else:
                 rows = run_value_guided(task_module, harness, verifier, examples, config, args.algorithm, rank=rank)
 
@@ -715,8 +744,9 @@ def main(args: argparse.Namespace):
             "sampling_seconds": time.perf_counter() - sampling_started,
             "verifier_evaluations": getattr(verifier, "num_state_evaluations", 0),
         }, dist_info)
-        output = resolve_output(config, task_name, args.algorithm, args.stage)
-        rows = collect_rows(rows, output, dist_info)
+        if not anytime:
+            output = resolve_output(config, task_name, args.algorithm, args.stage)
+            rows = collect_rows(rows, output, dist_info)
         if int(dist_info["rank"]) != 0:
             return
         if output:
@@ -725,7 +755,8 @@ def main(args: argparse.Namespace):
                 archive = sorted({row["canonical_smiles"] for row in rows if row.get("valid") and row.get("pass95")})
                 Path(output).with_suffix(".archive.json").write_text(json.dumps({"canonical_smiles": archive}, indent=2) + "\n")
 
-        metrics = task_module.metrics(rows)
+        molecules = [r for r in rows if r["stats"]["tree_event"] == "pass"] if anytime else rows
+        metrics = task_module.metrics(molecules)
         metrics = add_nfe_metrics(metrics, rows)
         metrics["algorithm"] = args.algorithm
         metrics["seed"] = seed
@@ -750,9 +781,20 @@ def main(args: argparse.Namespace):
             metrics["u95_le9"] = len({row["canonical_smiles"] for row in rows
                                       if row["pass95"] and row["heavy_atoms"] <= 9})
             metrics["heavy_atom_histogram_valid"] = dict(Counter(row["heavy_atoms"] for row in rows if row["valid"]))
-            for key in ("model_cache_hits", "verifier_cache_hits", "cache_hits",
-                        "scorer_evaluations", "canonical_duplicates", "excluded_tokens", "backward", "partial_backtracks"):
-                metrics[key] = sum(row["stats"][key] for row in rows)
+            if anytime:
+                metrics.update(num_slots=len(examples), num_records=len(rows),
+                               cost_scope="Batched work charged before discoveries, residual work on slot_end")
+                metrics["model_nfe_per_slot"] = metrics["total_model_nfe"] / len(examples) if examples else None
+                per_pass = metrics["total_model_nfe"] / len(molecules) if molecules else None
+                metrics.update(nfe_mean=per_pass, raw_nfe=per_pass)
+                metrics.pop("nfe_median", None)
+                counters = ("scorer_evaluations", "canonical_duplicates", "invalid_leaves",
+                            "model_batches", "verifier_batches")
+            else:
+                counters = ("model_cache_hits", "verifier_cache_hits", "cache_hits", "scorer_evaluations",
+                            "canonical_duplicates", "excluded_tokens", "backward", "partial_backtracks")
+            for key in counters:
+                metrics[key] = sum(row["stats"].get(key, 0) for row in rows)
         elif args.algorithm in DIFFUSION_BASELINES:
             metrics["sampler_config"] = diffusion_baseline_config(config, args.algorithm)
         elif args.algorithm == "BoN-MMR":
@@ -790,6 +832,7 @@ if __name__ == "__main__":
     for key in ("cache", "exclusion", "backtracking"):
         parser.add_argument(f"--tree-{key}", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--tree-reveal-policy", choices=["prefix", "confidence"])
+    parser.add_argument("--tree-budget", type=int, help="Enable anytime Tree with this many model rows per slot.")
     parser.add_argument("--tree-backtrack-trigger", choices=["terminal", "drawdown"])
     parser.add_argument("--mmr-lambda", type=float, default=None)
     parser.add_argument("--archive-size", type=int, default=None, help="Fingerprint archive capacity; 0 keeps all. Canonical memory is unbounded.")

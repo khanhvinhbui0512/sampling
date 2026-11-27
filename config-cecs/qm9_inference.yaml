@@ -12,6 +12,10 @@ model:
 verifier:
   checkpoint: ../MDM-VGB/outputs/qm9/verifier/verifier.pt
 algorithms:
+  Tree-Backtrack:
+    budget: null  # Set --tree-budget B to spend B model rows per validation slot.
+    frontier_batch_size: 32
+    frontier_temperature: 0.25
   SMC:
     num_particles: 8
     ess_threshold: 0.5

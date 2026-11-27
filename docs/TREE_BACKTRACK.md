@@ -1,6 +1,6 @@
 # Tree-Backtrack for masked QM9 generation
 
-Tree-Backtrack searches for distinct valid canonical SMILES with QED ≥ 0.5614854131280362. The tree shares model predictions and visited paths across unconditional generation slots. The primary coverage metric is now distinct Pass95 with at most nine heavy atoms. [Round 2](#round-2) describes the current defaults, pilot decision and CECS jobs. The design and hypotheses below record the original confidence-ordered search.
+Tree-Backtrack searches for distinct valid canonical SMILES with QED ≥ 0.5614854131280362. The tree shares model predictions and visited paths across unconditional generation slots. The primary coverage metric is now distinct Pass95 with at most nine heavy atoms. [Round 3](#round-3) describes budgeted search and the matched-cost CECS comparison. [Round 2](#round-2) records the single-output protocol. The design and hypotheses below record the original confidence-ordered search.
 
 ## Design iterations
 
@@ -78,7 +78,7 @@ This corrects the local boundary probabilities. Different prefix states, open-ed
 
 Job 1660 made **13,390 partial backtracks = 2 × 6,695 slots**, consuming the entire two-repair allowance before terminal scoring in every slot. A single low partial prediction relative to any eligible recent ancestor could trigger the 0.5 drawdown rule. This repeatedly discarded unfinished prefixes, used moves on refills, and left no local repair for an actual failed leaf. Forward-only Tree won at matched model and adjusted cost in the reported seed-0 comparison and produced 70 more distinct size-restricted passes over the full slots.
 
-Round 2 defaults to forward-only. The experimental `terminal` trigger permits a repair only after an exact-scored invalid leaf, below-threshold leaf or excluded canonical repeat. It retains the ancestor window, sibling requirement, move budget and repair cap. The old confidence and drawdown settings remain available for replay. The seed-1 pilot compares terminal repair with forward-only at the smaller of the two arms' total costs, separately for each cost definition. **Retain terminal repair only for a strict gain in U95 ≤9 at matched adjusted cost and no loss at matched model NFE.** A tie at adjusted cost selects forward-only. The pilot writes the counts and verdict to `decision.txt` and the seed-0 job reads the selected arm. The pilot has not run in this workspace. The benefit of terminal repair and the achieved size distribution remain unmeasured.
+Round 2 defaults to forward-only. The experimental `terminal` trigger permits a repair only after an exact-scored invalid leaf, below-threshold leaf or excluded canonical repeat. It retains the ancestor window, sibling requirement, move budget and repair cap. The old confidence and drawdown settings remain available for replay. The seed-1 pilot compares terminal repair with forward-only at the smaller of the two arms' total costs, separately for each cost definition. **Retain terminal repair only for a strict gain in U95 ≤9 at matched adjusted cost and no loss at matched model NFE.** A tie at adjusted cost selects forward-only. The pilot writes the counts and verdict to `decision.txt` and the seed-0 job reads the selected arm. Job 1675 selected forward-only. The Round 3 section records its coverage and size distribution.
 
 ### Cost and replay checks
 
@@ -100,6 +100,60 @@ pilot=${pilot%%;*}
 sbatch --dependency="afterok:$pilot" --export="ALL,TREE_PILOT_JOB_ID=$pilot" jobs/cecs_tree_full.sbatch
 ```
 
+## Round 3
+
+### What changed after job 1675
+
+These are the supplied seed-1 measurements for 512 config-cecs slots. Both U95 columns count distinct canonical molecules.
+
+| Arm | U95 ≤9 | U95 | Model NFE |
+|---|---:|---:|---:|
+| Old confidence reveal with repair | 16 | 326 | 2,063 |
+| Old confidence reveal, forward only | 21 | 394 | 2,624 |
+| Terminal repair | 79 | 151 | 2,774 |
+| Terminal repair without cache | 79 | 151 | 30,104 |
+| Terminal repair without exclusion | 84 | 136 | 1,593 |
+| Prefix reveal, forward only | 88 | 168 | 2,846 |
+| VGB-Momentum | 451 | 455 | 130,492 |
+| Base | 16 | 20 | 16,384 |
+
+Forward-only Tree found 30.9 size-restricted passes per 1,000 model NFE at its endpoint. Momentum found 3.46 at its endpoint. The original stop rule spent just 5.56 model rows per slot. Neither endpoint rate shows what Tree can discover at Momentum's budget. Among the 288 valid forward-only outputs, heavy-atom bins 1, 2, 8, 9 and 10 contained 6, 42, 14, 125 and 101 outputs respectively. Of 168 distinct passes, 80 had ten heavy atoms.
+
+### Budgeted search
+
+A positive integer `algorithms.Tree-Backtrack.budget` or `--tree-budget B` enables Round 3. Each validation slot buys up to B new denoiser state rows. Slots run in order. On QM9 they all advance **one persistent priority queue and one canonical archive**. A slot can finish with zero, one or many passing molecules. The next slot resumes the queue, including partial paths cut off exactly at the cap. Another prompt, root or declared reward context gets a separate tree. The null budget runs the Round 2 policy, including its optional repair experiments. The seed-1 repair result favors forward-only for the new experiment.
+
+- Pop up to 32 unexpanded prefixes per model call, clipped to the available frontier and the slot's remaining NFE. Start with one prefix per call for as many expansions as there are masks in the root (32 on QM9). This lets early discoveries appear at small budgets. The denoiser receives each row's own mask fraction. A fixed left-to-right order gives every partial prefix exactly one parent. Expanding a parent stores its eligible children on the frontier, and popping it retires it. This gives single evaluation of shared prefixes without retaining dense logits for previously expanded parents.
+- At the next mask, keep the top four finite ordinary tokens, plus each finite EOS and PAD even below rank four. This shortlist bounds verifier work and defines the search space. Exhaustion means that the shortlisted tree has run out. PAD consumes one position. EOS uses the tokenizer's EOS or the literal `<eos>` SEP fallback, fills the masked suffix, preserves fixed tokens and ends the generated prefix. Score every completed child, including a low-probability EOS, once per raw leaf. This explicitly tests possible stopping positions and can spend RDKit time on implausible or very short strings.
+- Evaluate all **partial** children of a model batch together with the learned verifier. For each child, priority is the mean log model probability over its new reveals from the root, plus `log(max(V(child), 1e-8))`, plus one seeded Gumbel perturbation with scale 0.25. Length normalization avoids an automatic penalty for longer prefixes. The fixed perturbation lets comparable alternatives change order, and the archive suppresses canonical aliases. This searches for coverage. Its output frequencies do not estimate the model's sampling distribution.
+- Exact validity, QED and canonical identity determine emission. Ten-heavy-atom passes are eligible. The same RDKit ≤9 reporting criterion applies to all three methods. Exact-check diagnostics count every valid leaf, including aliases and nonpasses, before emission. They show the prevalence of 1–2-heavy-atom leaves even when none reach the output. RDKit, queue memory and batching affect runtime separately from charged NFE. The frontier can grow by up to four net partial nodes per QM9 expansion at K=4. The summary includes sampling seconds and observed mean denoiser batch width. [Sampler](../src/algorithms/tree_backtrack.py) · [CECS configuration](../config-cecs/qm9_inference.yaml)
+
+### Row accounting and comparison
+
+Each new canonical pass gets a normal molecule row with `stats.tree_event = "pass"` and the validation ID of the slot in which it was discovered. Every slot also has one empty, invalid `slot_end` accounting row. It pays for the unsuccessful tail, including an entire slot without discoveries, and carries that slot's exact-leaf diagnostics. The writer flushes at each slot end. For molecule counts use the pass rows. For either budget prefix keep **all** rows in original file order.
+
+Each model and verifier batch is fully charged before its first discovery. If a batch has no discovery, its costs carry to the next pass or the slot-end marker. Multiple passes in one paid batch can have zero incremental cost. A completed root can earn a pass at zero neural cost. The ledger sums give total model NFE and verifier NFE. The summary reconciles each slot’s model charges with the number of expanded prefixes. Inference checks verifier NFE against the network’s independent counter. The full-budget cap at B=256 is 131,072 model rows on the pilot and 1,713,920 on seed 0. Actual spend can be lower on exhaustion.
+
+`comparison.csv` reports slot, ledger and molecule counts, U95, U95 ≤9, histograms for all valid outputs and distinct passes, model and verifier NFE, adjusted cost and seconds. Tree also reports the histogram over all valid scored leaves, exact calls, invalid leaves, canonical repeats and batch counts. A Tree valid-output histogram describes emitted passes. Its valid-leaf histogram includes unsuccessful valid attempts. The baselines expose terminal output histograms. Momentum uses its measured per-row verifier work and Base uses zero. Baseline prefixes follow validation slot order. Sampling seconds include ledger writes for anytime Tree, while baseline JSONLs are written after sampling.
+
+`matched_prefixes.csv` compares each Tree budget and Base separately with the same-seed Momentum run. For each allowed cost, take the longest completed prefix at or below it, including ties. The two axes are model rows and adjusted cost `model_nfe + 0.1367 × verifier_nfe`. Internally, adjusted costs use integer units of 1/10,000. The grid includes zero, **every Momentum row completion**, the pair's smaller total spend and Momentum's full spend. Between consecutive Momentum completions its count is constant and Tree's can only increase, so this tests the entire step curve for a deficit. The CSV gives both actual prefix spends, both U95 counts and both U95 ≤9 counts. Beyond a finished arm's spend, only its already observed discoveries count. The `within_common_spend` flag distinguishes this range from measured prefixes inside both runs. [Comparison code](../jobs/summarize_tree_round3.py)
+
+### Pre-registered pilot and full-run rule
+
+1. Run seed 1 on the same 512 ordered validation slots for B ∈ {32, 128, 256}, VGB-Momentum and Base, with fresh model/solver state per arm and config-cecs assets. Freeze shortlist 4, frontier width 32, priority noise 0.25 and model temperature 1. The primary metric is U95 ≤9. Base is a size and cost reference.
+2. A Tree budget qualifies only if U95 ≤9 **never falls below Momentum** on either axis through Momentum's full spend, and is **strictly greater** at both the smaller pairwise spend and the full Momentum ceiling on each axis. Ties earlier in the curve are allowed. Endpoint wins cannot erase an earlier loss. These are equal *allowed* budgets. A smaller B may qualify if its observed final count still beats Momentum when Momentum has spent its full budget.
+3. Choose the smallest qualifying B. If none qualifies, record `none` and skip seed 0. Otherwise run Tree at that B, Momentum and Base on 6,695 seed-0 validation slots. Report whether the identical dominance criterion holds on seed 0, including losses. One pilot and one held-out seed establish only the measured curves. Round 3 has no CECS measurements yet.
+
+Both allocations run the CPU unit suite first, then time inference and comparison with `stage`. Each writes to `outputs/cecs/tree_round3/<job-id>/`. The full job reads the named pilot's selection after successful completion. If the pilot declines every budget, the dependent job records the skip without loading a model. The pilot directory contains `selected_budget.txt`, `decision.txt`, the two CSVs and each arm's JSONL and log. The full directory also records the pilot ID and decision. Submit from the CECS checkout. [Slurm job](../jobs/cecs_tree_round3.sbatch)
+
+```bash
+cd "$HOME/data/sampling"
+mkdir -p "$HOME/data/logs"
+pilot=$(sbatch --parsable jobs/cecs_tree_round3.sbatch pilot)
+pilot=${pilot%%;*}
+sbatch --dependency="afterok:$pilot" jobs/cecs_tree_round3.sbatch full "$pilot"
+```
+
 ## Tóm tắt tiếng Việt
 
-Ở seed 0, Tree cũ tìm được 2.216 phân tử Pass95 khác nhau nhưng chỉ 157 phân tử có tối đa 9 nguyên tử nặng. Khi tắt quay lui, con số này tăng lên 227. Round 2 dùng số phân tử Pass95 khác nhau có tối đa 9 nguyên tử nặng làm chỉ số chính. Tree mở mặt nạ từ trái sang phải, giữ xác suất EOS và PAD của mô hình trên các lựa chọn còn mở, rồi dừng mở rộng hậu tố khi gặp EOS. Pilot seed 1 so sánh phân bố kích thước với Base và quyết định có giữ quay lui sau thất bại ở lá hay không. Kết quả Round 2 đang chờ chạy trên CECS.
+Ở seed 0, Tree cũ tìm được 2.216 phân tử Pass95 khác nhau nhưng chỉ 157 phân tử có tối đa 9 nguyên tử nặng. Khi tắt quay lui, con số này tăng lên 227. Round 2 dùng số phân tử Pass95 khác nhau có tối đa 9 nguyên tử nặng làm chỉ số chính. Tree mở mặt nạ từ trái sang phải, giữ xác suất EOS và PAD của mô hình trên các lựa chọn còn mở, rồi dừng mở rộng hậu tố khi gặp EOS. Pilot seed 1 so sánh phân bố kích thước với Base và quyết định có giữ quay lui sau thất bại ở lá hay không. Job 1675 đã chọn phương án không quay lui. Round 3 kiểm tra độ phủ ở cùng ngân sách mô hình và cùng chi phí đã điều chỉnh.

@@ -146,6 +146,7 @@ def tree_backtrack_config(config):
         "max_backtracks": 2, "drop_ratio": 0.5,
         "cache": True, "exclusion": True, "backtracking": False,
         "reveal_policy": "prefix", "backtrack_trigger": "terminal",
+        "budget": None, "frontier_batch_size": 32, "frontier_temperature": 0.25,
     }
     section = _algorithms_config(config).get("Tree-Backtrack", {})
     if not isinstance(section, dict):
@@ -158,18 +159,23 @@ def tree_backtrack_config(config):
         raise ValueError("Tree-Backtrack.reveal_policy must be prefix or confidence")
     if cfg["backtrack_trigger"] not in ("terminal", "drawdown"):
         raise ValueError("Tree-Backtrack.backtrack_trigger must be terminal or drawdown")
-    for key in ("shortlist", "max_steps_multiplier", "backtrack_window", "max_backtracks"):
+    for key in ("shortlist", "max_steps_multiplier", "backtrack_window", "max_backtracks", "frontier_batch_size"):
         if type(cfg[key]) is not int or cfg[key] < 1:
             raise ValueError(f"Tree-Backtrack.{key} must be a positive integer")
     for key in ("cache", "exclusion", "backtracking"):
         if not isinstance(cfg[key], bool):
             raise ValueError(f"Tree-Backtrack.{key} must be boolean")
-    for key in ("temperature", "drop_ratio"):
+    for key in ("temperature", "drop_ratio", "frontier_temperature"):
         value = cfg[key]
         if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value) or value <= 0:
             raise ValueError(f"Tree-Backtrack.{key} must be finite and positive")
     if cfg["drop_ratio"] > 1:
         raise ValueError("Tree-Backtrack.drop_ratio must be at most one")
+    if cfg["budget"] is not None:
+        if type(cfg["budget"]) is not int or cfg["budget"] < 1:
+            raise ValueError("Tree-Backtrack.budget must be a positive integer or null")
+        if cfg["reveal_policy"] != "prefix" or cfg["backtracking"] or not (cfg["cache"] and cfg["exclusion"]):
+            raise ValueError("Budgeted Tree requires prefix reveal, cache, exclusion and forward-only search")
     return cfg
 
 

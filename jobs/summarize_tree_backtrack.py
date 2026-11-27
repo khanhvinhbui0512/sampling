@@ -32,14 +32,18 @@ def distinct_le9(rows):
             if r["valid"] and r["pass95"] and heavy_atoms(r["canonical_smiles"]) <= 9}
 
 
-def read_arm(directory, arm, seed, count):
-    path = directory / f"{arm}.jsonl"
-    rows = [json.loads(line) for line in path.read_text().splitlines()]
+def read_metrics(directory, arm):
     log = (directory / f"{arm}.log").read_text()
     lines = [line.split(" | metrics ", 1)[1] for line in log.splitlines() if " | metrics {" in line]
     if len(lines) != 1:
         raise ValueError(f"{arm} needs one completed inference log")
-    metrics = json.loads(lines[0])
+    return json.loads(lines[0])
+
+
+def read_arm(directory, arm, seed, count):
+    metrics = read_metrics(directory, arm)
+    with (directory / f"{arm}.jsonl").open() as handle:
+        rows = [json.loads(line) for line in handle]
     method = BASELINES.get(arm, "Tree-Backtrack")
     if (len(rows) != count or metrics["num_samples"] != count or metrics["seed"] != seed
             or metrics["algorithm"] != method

@@ -1,7 +1,10 @@
 """Coverage-oriented search on a shared tree of masked QM9 states."""
 
+from collections import Counter
 from dataclasses import dataclass
+import heapq
 import math
+import random
 
 import torch
 
@@ -18,7 +21,7 @@ class _Edge:
     position: int
 
 
-class _Tree:
+class _TreeContext:
     def __init__(self, root, prompt, harness, task, verifier, config):
         self.prompt = prompt
         self.harness = harness
@@ -35,11 +38,7 @@ class _Tree:
         self.boundary_ids = {self.eos_id, self.pad_id} - {None, harness.mask_id}
         self.root = self._complete_suffix(root)
         self.num_masks = self.root.count(harness.mask_id)
-        self.model_cache = {}
-        self.value_cache = {}
-        self.closed = {}  # state -> tokens whose entire subtree has been visited
         self.seen_molecules = set()
-        self.exhausted = False
 
     def _complete_suffix(self, state):
         if self.cfg["reveal_policy"] != "prefix" or self.eos_id not in state:
@@ -49,6 +48,23 @@ class _Tree:
         end = state.index(self.eos_id) + 1
         fill = self.eos_id if self.pad_id is None else self.pad_id
         return state[:end] + tuple(fill if t == self.harness.mask_id else t for t in state[end:])
+
+    def _log_probs(self, position_scores):
+        scores = position_scores.detach().to(device="cpu", dtype=torch.float64)
+        scores[:, self.harness.mask_id] = -math.inf
+        if scores.isnan().any() or scores.isposinf().any() or not scores.isfinite().any(dim=1).all():
+            raise ValueError("Tree-Backtrack requires non-mask model mass at every masked position")
+        scores -= scores.amax(dim=1, keepdim=True)
+        return (scores / self.cfg["temperature"]).log_softmax(dim=1)
+
+
+class _Tree(_TreeContext):
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.model_cache = {}
+        self.value_cache = {}
+        self.closed = {}  # state -> tokens whose entire subtree has been visited
+        self.exhausted = False
 
     def _proposal(self, state, stats):
         if state in self.model_cache:
@@ -60,13 +76,7 @@ class _Tree:
             positions = positions[:1]
         scores = logits(self.harness, [self.prompt], [state])[0]
         stats["nfe"] += 1
-        scores = scores[positions].detach().to(device="cpu", dtype=torch.float64)
-        scores[:, mask] = -math.inf
-        if scores.isnan().any() or scores.isposinf().any() or not scores.isfinite().any(dim=1).all():
-            raise ValueError("Tree-Backtrack requires non-mask model mass at every masked position")
-        # Center before scaling. Position ties go to the lowest masked index.
-        scores -= scores.amax(dim=1, keepdim=True)
-        log_probs = (scores / self.cfg["temperature"]).log_softmax(dim=1)
+        log_probs = self._log_probs(scores[positions])
         index = int(log_probs.amax(dim=1).argmax()) if len(positions) > 1 else 0
         distribution = log_probs[index].tolist()
         support = [(token, log_p) for token, log_p in enumerate(distribution) if math.isfinite(log_p)]
@@ -237,23 +247,121 @@ class _Tree:
         return {"output": output, "state": list(state), "info": info, "stats": stats}
 
 
+class _AnytimeTree(_TreeContext):
+    """Each prefix has one parent. Pop it once, keeping unexpanded siblings across slots."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.frontier = [(0.0, 0.0, self.root)] if self.num_masks else []
+        self.complete_root = not self.num_masks
+        self.expanded = 0
+
+    def _expand(self, example, width):
+        parents = [heapq.heappop(self.frontier) for _ in range(width)]
+        states = [p[2] for p in parents]
+        mask = self.harness.mask_id
+        positions = [s.index(mask) for s in states]
+        scores = logits(self.harness, [self.prompt] * width, states)
+        log_probs = self._log_probs(scores[range(width), positions]).tolist()
+        children, paths, depths, leaves = [], [], [], []
+        for (_, parent_log_p, state), pos, distribution in zip(parents, positions, log_probs):
+            ranked = sorted((t for t, p in enumerate(distribution) if math.isfinite(p)),
+                            key=distribution.__getitem__, reverse=True)
+            content = [t for t in ranked if t not in self.boundary_ids]
+            candidates = content[:self.cfg["shortlist"]] + [t for t in ranked if t in self.boundary_ids]
+            depth = self.num_masks - state.count(mask) + 1
+            for token in candidates:
+                child = self._complete_suffix(state[:pos] + (token,) + state[pos + 1:])
+                if mask not in child:
+                    leaves.append(child)
+                else:
+                    children.append(child)
+                    paths.append(parent_log_p + distribution[token])
+                    depths.append(depth)
+        if children:
+            values = self.verifier.values([example] * len(children), children, self.harness)
+            if len(values) != len(children):
+                raise ValueError("Budgeted Tree verifier returned the wrong number of values")
+            for child, path, depth, value in zip(children, paths, depths, values):
+                if not math.isfinite(value) or value < 0:
+                    raise ValueError("Budgeted Tree verifier values must be finite and nonnegative")
+                # One seeded Gumbel perturbation per entry, retained across batches and slots.
+                noise = -math.log(max(random.expovariate(1), 1e-16))
+                priority = path / depth + math.log(max(value, 1e-8)) + self.cfg["frontier_temperature"] * noise
+                heapq.heappush(self.frontier, (-priority, path, child))
+        self.expanded += width
+        return leaves, len(children)
+
+    def sample_slot(self, example, slot, score_leaf):
+        remaining = self.cfg["budget"]
+        start_expanded = self.expanded
+        model = verifier = 0   # Work since the preceding ledger row.
+        diagnostics = dict(model_batches=0, verifier_batches=0, scorer_evaluations=0,
+                           invalid_leaves=0, canonical_duplicates=0)
+        sizes = Counter()
+        while self.complete_root or (remaining and self.frontier):
+            if self.complete_root:
+                leaves = [self.root]
+                self.complete_root = False
+            else:
+                # Give the first path time to reach EOS at small prefix budgets.
+                batch_size = 1 if self.expanded < self.num_masks else self.cfg["frontier_batch_size"]
+                width = min(remaining, batch_size, len(self.frontier))
+                leaves, value_rows = self._expand(example, width)
+                model += width
+                verifier += value_rows
+                remaining -= width
+                diagnostics["model_batches"] += 1
+                diagnostics["verifier_batches"] += int(value_rows > 0)
+            for state in leaves:
+                output = self.task.decode_state(state, self.harness)
+                info = score_leaf(example, output)
+                diagnostics["scorer_evaluations"] += 1
+                canonical = info["canonical_smiles"]
+                if not (info["valid"] and canonical):
+                    diagnostics["invalid_leaves"] += 1
+                    continue
+                if "heavy_atoms" in info:
+                    sizes[info["heavy_atoms"]] += 1
+                if canonical in self.seen_molecules:
+                    diagnostics["canonical_duplicates"] += 1
+                    continue
+                self.seen_molecules.add(canonical)
+                if info["pass95"]:
+                    yield dict(output=output, state=state, info=info, slot=slot,
+                               stats=dict(tree_event="pass", nfe=model, verifier_nfe=verifier))
+                    model = verifier = 0
+        # Charge a dry tail at its actual time, including slots with no discoveries.
+        yield dict(output="", state=None, slot=slot,
+                   stats=dict(tree_event="slot_end", nfe=model, verifier_nfe=verifier,
+                              model_rows_expanded=self.expanded - start_expanded, exhausted=not self.frontier,
+                              valid_leaf_heavy_atoms=dict(sizes), **diagnostics))
+
+
 @torch.no_grad()
-def sample_tree_backtrack(harness, task, examples, verifier=None, config=None):
-    """Search in output order, sharing only explicitly equivalent reward contexts."""
+def iter_tree_samples(harness, task, examples, verifier=None, config=None, *, score_leaf=None):
+    """Yield discoveries in execution order, sharing only equivalent reward contexts."""
     if not examples:
-        return []
+        return
     if verifier is None:
         raise ValueError("Tree-Backtrack needs a verifier")
     cfg = tree_backtrack_config({"algorithms": {"Tree-Backtrack": config or {}}})
     states, prompts = initial_states_and_prompts(task, harness, examples)
     context_key = getattr(task, "smc_context_key", None)
     trees = {}
-    outputs = []
+    anytime = cfg["budget"] is not None
+    tree_type = _AnytimeTree if anytime else _Tree
     for i, (example, state, prompt) in enumerate(zip(examples, states, prompts)):
         root = tuple(int(token) for token in state)
         context = context_key(example, harness) if callable(context_key) else i
         key = (context, prompt, root)
         if key not in trees:
-            trees[key] = _Tree(root, prompt, harness, task, verifier, cfg)
-        outputs.append(trees[key].sample(example))
-    return outputs
+            trees[key] = tree_type(root, prompt, harness, task, verifier, cfg)
+        if anytime:
+            yield from trees[key].sample_slot(example, i, score_leaf or task.row_info)
+        else:
+            yield trees[key].sample(example)
+
+
+def sample_tree_backtrack(harness, task, examples, verifier=None, config=None):
+    return list(iter_tree_samples(harness, task, examples, verifier, config))
