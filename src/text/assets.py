@@ -1,12 +1,14 @@
 """Prepare one cache-native checkpoint and the official HumanEval file on CECS."""
 
 import argparse
+import gzip
 import json
 import os
 from pathlib import Path
 import shutil
 import tempfile
 from urllib.request import urlopen
+from urllib.parse import urlencode
 
 from huggingface_hub import HfApi, hf_hub_download, try_to_load_from_cache
 
@@ -53,13 +55,14 @@ def verify_weights(path):
     return path.resolve()
 
 
-def checkpoint(cache):
-    if os.getenv("LLADA_CHECKPOINT"):
-        return verify_weights(Path(os.environ["LLADA_CHECKPOINT"]))
-    revision = os.getenv("LLADA_REVISION", "main")
+def checkpoint(cache, model=None, revision=None):
+    model = model or os.getenv("LLADA_CHECKPOINT", MODEL)
+    if Path(model).is_dir():
+        return verify_weights(Path(model))
+    revision = revision or os.getenv("LLADA_REVISION", "main")
     hub = cache / "hub"
     # Only reuse a snapshot automatically after this job downloaded its entire manifest.
-    marker = cache / "task-c" / ("llada-" + revision.replace("/", "_") + ".json")
+    marker = cache / "task-c" / (model.replace("/", "_") + "-" + revision.replace("/", "_") + ".json")
     if marker.exists():
         record = json.loads(marker.read_text())
         path = Path(record["path"])
@@ -67,10 +70,11 @@ def checkpoint(cache):
                for name, size in record["sizes"].items()):
             return verify_weights(path)
     require_proxy()
-    info = HfApi().model_info(MODEL, revision=revision, files_metadata=True)
-    files = {f.rfilename: f.size for f in info.siblings if "/" not in f.rfilename}
-    weights = weight_files(files)
-    metadata = [n for n in files if n.endswith((".json", ".py", ".model", ".tiktoken", ".txt"))
+    info = HfApi().model_info(model, revision=revision, files_metadata=True)
+    files = {f.rfilename: f.size for f in info.siblings}
+    weights = weight_files({n for n in files if "/" not in n})
+    metadata = [n for n in files if ("/" not in n or n.startswith("chat_templates/"))
+                and n.endswith((".json", ".py", ".model", ".tiktoken", ".txt", ".jinja"))
                 and not n.endswith(".index.json")]
     names = sorted(set(weights + metadata))
     sizes = {n: files[n] for n in names}
@@ -78,18 +82,31 @@ def checkpoint(cache):
     for name, size in sizes.items():
         if not isinstance(size, int) or size < 0:
             raise ValueError(f"Missing size metadata for {name}")
-        existing = try_to_load_from_cache(MODEL, name, cache_dir=hub, revision=info.sha)
+        existing = try_to_load_from_cache(model, name, cache_dir=hub, revision=info.sha)
         if not isinstance(existing, str) or not Path(existing).is_file() or Path(existing).stat().st_size != size:
             missing += size
     if missing:
         check_space(cache, missing)
     for name in names:
-        snapshot_file = hf_hub_download(MODEL, name, revision=info.sha, cache_dir=hub)
-    path = verify_weights(Path(snapshot_file).parent)
+        hf_hub_download(model, name, revision=info.sha, cache_dir=hub)
+    path = verify_weights(Path(try_to_load_from_cache(model, "config.json", cache_dir=hub, revision=info.sha)).parent)
     with tempfile.NamedTemporaryFile(mode="w", dir=marker.parent, delete=False) as pending:
         json.dump(dict(path=str(path), sizes=sizes), pending)
     Path(pending.name).replace(marker)
     return path
+
+
+def hf_test_rows(repo, config, count):
+    query = urlencode(dict(dataset=repo, config=config, split="test", length=100))
+    records = []
+    for offset in range(0, count, 100):
+        with urlopen(f"https://datasets-server.huggingface.co/rows?{query}&offset={offset}", timeout=120) as response:
+            rows = json.load(response)["rows"]
+        if ([r["row_idx"] for r in rows] != list(range(offset, min(offset + 100, count)))
+                or any(r.get("truncated_cells") for r in rows)):
+            raise ValueError(f"Incomplete {repo} test page at offset {offset}.")
+        records.extend(r["row"] for r in rows)
+    return records
 
 
 def dataset(cache):
@@ -104,8 +121,18 @@ def dataset(cache):
     with tempfile.NamedTemporaryFile(dir=data.parent, suffix=".gz", delete=False) as temp:
         tmp = Path(temp.name)
     try:
-        with urlopen(DATA_URL, timeout=60) as response, tmp.open("wb") as out:
-            out.write(response.read((2 << 20) + 1))
+        try:
+            with urlopen(DATA_URL, timeout=60) as response, tmp.open("wb") as out:
+                out.write(response.read((2 << 20) + 1))
+        except OSError:
+            # Cold caches on networks allowing only HF can use the OpenAI-hosted mirror.
+            repo = "openai/openai_humaneval"
+            with urlopen("https://datasets-server.huggingface.co/splits?" + urlencode(dict(dataset=repo)),
+                         timeout=60) as response:
+                config, = [s["config"] for s in json.load(response)["splits"] if s["split"] == "test"]
+            with gzip.open(tmp, "wt", encoding="utf-8") as out:
+                for row in hf_test_rows(repo, config, 164):
+                    out.write(json.dumps(row) + "\n")
         if tmp.stat().st_size > 2 << 20:
             raise ValueError("Unexpected size for the HumanEval data.")
         load_cases(tmp)
@@ -113,6 +140,20 @@ def dataset(cache):
     finally:
         tmp.unlink(missing_ok=True)
     return data.resolve()
+
+
+def mbpp_dataset(cache):
+    path = Path(os.environ.get("MBPP_FILE", cache / "task-c" / "mbpp-sanitized-test.json"))
+    if path.is_file():
+        return path.resolve()
+    if os.getenv("MBPP_FILE"):
+        raise FileNotFoundError(path)
+    require_proxy()
+    records = hf_test_rows("google-research-datasets/mbpp", "sanitized", 257)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as pending:
+        json.dump(records, pending)
+    Path(pending.name).replace(path)
+    return path.resolve()
 
 
 def main():

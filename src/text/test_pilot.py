@@ -69,6 +69,7 @@ class TextTests(unittest.TestCase):
             self.assertEqual(harness.nfe, 6)
             if policy == "vgb":
                 self.assertEqual(stats["draft_nfe"], 3)
+                self.assertEqual(stats["repair_nfe"], 3)
                 self.assertGreater(stats["guide_values"], 0)
 
     def test_guide_fills_from_original_draft_and_memoizes_public_tests(self):

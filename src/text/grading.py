@@ -1,4 +1,4 @@
-"""Evaluate the four JSON-compatible HumanEval tasks in separate Linux sandboxes."""
+"""Evaluate function calls through a JSON bridge between separate Linux sandboxes."""
 
 import ast
 import gzip
@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import time
 
@@ -22,6 +23,10 @@ PUBLIC = {
     "HumanEval/3": ("below_zero", [
         "assert not candidate([1, 2, 3])", "assert candidate([1, 2, -4, 5])"]),
 }
+
+
+def public_inputs(case):
+    return {key: case[key] for key in ("entry_point", "imports", "public_test")}
 
 
 def load_cases(path):
@@ -91,21 +96,27 @@ for line in sys.stdin:
     wire.write(json.dumps(answer, allow_nan=False) + '\\n')
 """
 _CHECKER = _LIMITS + """
+import random
+random.seed(0)
+calls = 0
 def call(*args, **kwargs):
-    print(json.dumps([args, kwargs]), flush=True)
+    global calls
+    calls += 1
+    print(json.dumps([args, kwargs], allow_nan=False), flush=True)
     response = sys.stdin.buffer.readline(32769)
     if not response.endswith(b'\\n') or len(response) > 32768:
         raise ValueError('invalid response')
     return json.loads(response)
 ns = {}
-exec(sys.argv[1], ns)
 try:
+    exec(sys.argv[2], ns)
+    exec(sys.argv[1], ns)
     ns['check'](call)
 except AssertionError:
     sys.exit(42)
 except Exception:
     sys.exit(43)
-sys.exit(41)
+sys.exit(41 if calls else 43)
 """
 
 
@@ -129,7 +140,9 @@ def run_suite(case, code, tests, timeout=4.0):
     with subprocess.Popen(cmd + [_CANDIDATE, payload], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as worker:
         try:
-            with subprocess.Popen(cmd + [_CHECKER, tests], stdin=worker.stdout, stdout=worker.stdin) as checker:
+            setup = case.get("checker_setup", case["imports"])
+            with subprocess.Popen(cmd + [_CHECKER, tests, setup], stdin=worker.stdout,
+                                  stdout=worker.stdin) as checker:
                 worker.stdin.close()
                 worker.stdout.close()
                 try:
@@ -144,6 +157,8 @@ def run_suite(case, code, tests, timeout=4.0):
                 if status == 43:
                     # A CPU-limited worker may have died while the checker waited.
                     return "execution_error"
+                if any(status in (-sig, 128 + sig) for sig in (signal.SIGKILL, signal.SIGXCPU)):
+                    return "timeout"
                 raise RuntimeError(f"Sandbox checker failed to start or finish normally (status {status}).")
         finally:
             worker.kill()

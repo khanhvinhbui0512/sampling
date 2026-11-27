@@ -13,7 +13,7 @@ import torch
 
 from src.algorithms.diffusion_baselines import sample_remdm, sample_two_temperatures
 from src.algorithms.vgb import sample_vgb
-from .grading import extract, load_cases, run_suite, structure
+from .grading import extract, load_cases, public_inputs, run_suite, structure
 
 
 POLICIES = ("base", "remdm", "two_temperatures", "vgb")
@@ -81,9 +81,11 @@ class CodeRepair(AnswerTask):
         if code not in self.cache:
             score = 0.02
             if structure(code, self.public["entry_point"]) is not None:
-                self.suite_runs += 1
-                result = run_suite(self.public, code, self.public["public_test"])
-                score = 1.0 if result == "pass" else 0.2
+                score = 0.2
+                if self.public["public_test"]:
+                    self.suite_runs += 1
+                    if run_suite(self.public, code, self.public["public_test"]) == "pass":
+                        score = 1.0
             self.cache[code] = score
         return self.cache[code]
 
@@ -96,27 +98,56 @@ class CodeRepair(AnswerTask):
         return float(self.score(state, harness) == 1.0)
 
 
-def tlc(harness, task, steps, position_temp):
-    row, = sample_two_temperatures(harness, task, [{}], dict(
-        steps=steps, mode="tlc", token_temperature=0.8, position_temperature=position_temp))
-    return row["state"]
+class BlockHarness:
+    """Expose one editable block to the kernel, with the entire suffix visible to LLaDA."""
+
+    def __init__(self, harness, answer, start):
+        self.harness = harness
+        self.device = harness.device
+        self.mask_id = harness.mask_id
+        self.decode_state = harness.decode_state
+        self.answer = torch.tensor(answer, device=self.device)
+        self.start = start
+
+    def denoise_logits(self, states, time=None):
+        window = slice(self.start, self.start + states.shape[1])
+        full = self.answer.expand(len(states), -1).clone()
+        full[:, window] = states
+        return self.harness.denoise_logits(full, time=time)[:, window]
+
+
+def generate_blocks(harness, length, block_length, steps, policy):
+    if (not 0 < block_length <= length or length % block_length
+            or steps % (length // block_length) or not 0 < steps <= length):
+        raise ValueError("Length and steps must divide evenly over the answer blocks.")
+    per_block = steps // (length // block_length)
+    answer = [harness.mask_id] * length
+    task = AnswerTask(answer[:block_length])
+    for start in range(0, length, block_length):
+        block = BlockHarness(harness, answer, start)
+        if policy == "remdm":
+            row, = sample_remdm(block, task, [{}], dict(
+                steps=per_block, temperature=0.8, eta=0.1, schedule="rescale",
+                switch_time=1.0, confidence=False))
+        else:
+            row, = sample_two_temperatures(block, task, [{}], dict(
+                steps=per_block, mode="tlc", token_temperature=0.8,
+                position_temperature=0.0 if policy == "base" else 1.0))
+        answer[start:start + block_length] = row["state"]
+    return answer
 
 
 @torch.inference_mode()
-def sample(harness, public, policy, length, seed):
+def sample(harness, public, policy, length, seed, block_length=None):
     random.seed(seed)
     torch.manual_seed(seed)
     budget = harness.budget
-    task = AnswerTask([harness.mask_id] * length)
-    stats = dict(guide_values=0, guide_rewards=0, public_suite_runs=0, draft_nfe=0, returned_draft=False)
-    if policy in ("base", "two_temperatures"):
-        state = tlc(harness, task, budget, 0.0 if policy == "base" else 1.0)
-    elif policy == "remdm":
-        row, = sample_remdm(harness, task, [{}], dict(
-            steps=budget, temperature=0.8, eta=0.1, schedule="rescale", switch_time=1.0, confidence=False))
-        state = row["state"]
+    block_length = block_length or length
+    stats = dict(guide_values=0, guide_rewards=0, public_suite_runs=0, draft_nfe=0, repair_nfe=0, returned_draft=False)
+    if policy in ("base", "two_temperatures", "remdm"):
+        state = generate_blocks(harness, length, block_length, budget, policy)
     elif policy == "vgb":
-        draft = tlc(harness, task, budget // 2, 0.0)
+        draft = generate_blocks(harness, length, block_length, budget // 2, "base")
         stats["draft_nfe"] = harness.nfe
         eos = harness.tokenizer.eos_token_id
         live = draft.index(eos) + 1 if eos in draft else length
@@ -137,6 +168,7 @@ def sample(harness, public, policy, length, seed):
                 if repair.state_value(None, candidate, harness) >= repair.state_value(None, draft, harness):
                     state = candidate
         stats.update(guide_values=repair.value_calls, guide_rewards=repair.reward_calls,
+                     repair_nfe=harness.nfe - stats["draft_nfe"],
                      public_suite_runs=repair.suite_runs, returned_draft=(state == draft))
     else:
         raise ValueError(policy)
@@ -146,10 +178,14 @@ def sample(harness, public, policy, length, seed):
 def summarize(rows):
     passed = [r for r in rows if r["passed"]]
     distinct = len({(r["task_id"], r["ast_hash"]) for r in passed})
+    public = [r["public_passed"] for r in rows if r["public_passed"] is not None]
     return dict(draws=len(rows), passed=len(passed), pass_rate=len(passed) / len(rows) if rows else None,
-                mean_public_reward=sum(r["public_passed"] for r in rows) / len(rows) if rows else None,
+                public_scored_draws=len(public), mean_public_reward=sum(public) / len(public) if public else None,
                 distinct_passing_ast=distinct, distinct_per_pass=distinct / len(passed) if passed else None,
                 solved_tasks=len({r["task_id"] for r in passed}),
+                draft_nfe=sum(r.get("draft_nfe", 0) for r in rows),
+                repair_nfe=sum(r.get("repair_nfe", 0) for r in rows),
+                returned_drafts=sum(r.get("returned_draft", False) for r in rows),
                 **{key: sum(r[key] for r in rows) for key in
                    ("model_nfe", "guide_values", "guide_rewards", "public_suite_runs", "public_grading_runs",
                     "official_suite_runs", "sampling_seconds", "grading_seconds")})
@@ -189,9 +225,50 @@ def encode_prompt(tokenizer, case):
     return tokenizer(chat, add_special_tokens=False, return_tensors="pt").input_ids.to("cuda")
 
 
-def main():
+def load_model(checkpoint):
     from transformers import AutoModel, AutoTokenizer, __version__ as transformers_version
 
+    load = dict(trust_remote_code=True, local_files_only=True)
+    tokenizer = AutoTokenizer.from_pretrained(checkpoint, **load)
+    placement = {"device_map": {"": 0}} if importlib.util.find_spec("accelerate") else {}
+    model = AutoModel.from_pretrained(checkpoint, torch_dtype=torch.bfloat16, **placement, **load)
+    if not placement:
+        model.to("cuda")
+    model.eval()
+    mask_id = 126336
+    declared = [getattr(model.config, "mask_token_id", None), tokenizer.mask_token_id]
+    if mask_id >= len(tokenizer) or any(t != mask_id for t in declared if t is not None):
+        raise ValueError(f"Incompatible LLaDA mask ID: expected {mask_id}, declared {declared}.")
+    if tokenizer.eos_token_id is None:
+        raise ValueError("Expected a tokenizer with an EOS token.")
+    return model, tokenizer, mask_id, dict(checkpoint=str(checkpoint), torch_version=str(torch.__version__),
+                                           transformers_version=transformers_version, gpu=torch.cuda.get_device_name())
+
+
+def draw_row(harness, case, public, policy, length, seed, block_length):
+    torch.cuda.synchronize()
+    start = time.perf_counter()
+    state, stats = sample(harness, public, policy, length, seed, block_length)
+    torch.cuda.synchronize()
+    sample_time = time.perf_counter() - start
+    start = time.perf_counter()
+    completion = harness.decode_state(state)
+    code = extract(completion)
+    fingerprint = structure(code, case["entry_point"])
+    complete = harness.mask_id not in state
+    ran = complete and fingerprint is not None
+    public_passed = None
+    if public["public_test"]:
+        public_passed = ran and run_suite(public, code, public["public_test"]) == "pass"
+    status = run_suite(case, code, case["test"]) if ran else ("syntax_or_entry" if complete else "incomplete")
+    return dict(task_id=case["task_id"], seed=seed, policy=policy, completion=completion, code=code,
+                ast_hash=fingerprint, passed=status == "pass", status=status, model_nfe=harness.nfe,
+                public_passed=public_passed, public_grading_runs=int(ran and public_passed is not None),
+                official_suite_runs=int(ran), sampling_seconds=sample_time,
+                grading_seconds=time.perf_counter() - start, **stats)
+
+
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--assets", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
@@ -211,53 +288,21 @@ def main():
             if run_suite(case, reference, case[suite]) != "pass":
                 raise RuntimeError(f"Reference failed {suite} for {case['task_id']}.")
     sha = hashlib.sha256(data.read_bytes()).hexdigest()
-    load = dict(trust_remote_code=True, local_files_only=True)
-    tokenizer = AutoTokenizer.from_pretrained(checkpoint, **load)
-    placement = {"device_map": {"": 0}} if importlib.util.find_spec("accelerate") else {}
-    model = AutoModel.from_pretrained(checkpoint, torch_dtype=torch.bfloat16, **placement, **load)
-    if not placement:
-        model.to("cuda")
-    model.eval()
-    mask_id = 126336  # The released LLaDA generator uses this ID even in configs without a mask field.
-    declared = [getattr(model.config, "mask_token_id", None), tokenizer.mask_token_id]
-    if mask_id >= len(tokenizer) or any(t != mask_id for t in declared if t is not None):
-        raise ValueError(f"Incompatible LLaDA mask ID: expected {mask_id}, declared {declared}.")
-    if tokenizer.eos_token_id is None:
-        raise ValueError("Expected a tokenizer with an EOS token.")
-    metadata = dict(checkpoint=str(checkpoint), data_sha256=sha, torch_version=str(torch.__version__),
-                    transformers_version=transformers_version, gpu=torch.cuda.get_device_name(),
-                    length=args.length, budget=args.budget)
+    model, tokenizer, mask_id, metadata = load_model(checkpoint)
+    metadata.update(data_sha256=sha, length=args.length, budget=args.budget)
     rows = []
     with args.output.open("x") as stream:
         for i, case in enumerate(cases):
             prompt = encode_prompt(tokenizer, case)
             prompt_sha = hashlib.sha256(json.dumps(prompt.tolist()).encode()).hexdigest()
-            public = {key: case[key] for key in ("entry_point", "imports", "public_test")}
+            public = public_inputs(case)
             for draw in range(args.draws):
                 seed = 100003 * i + draw
                 offset = (i + draw) % len(args.policies)
                 for policy in args.policies[offset:] + args.policies[:offset]:
                     harness = LLaDA(model, tokenizer, prompt, mask_id, args.budget)
-                    torch.cuda.synchronize()
-                    start = time.perf_counter()
-                    state, stats = sample(harness, public, policy, args.length, seed)
-                    torch.cuda.synchronize()
-                    sample_time = time.perf_counter() - start
-                    start = time.perf_counter()
-                    completion = harness.decode_state(state)
-                    code = extract(completion)
-                    fingerprint = structure(code, case["entry_point"])
-                    complete = mask_id not in state
-                    ran = complete and fingerprint is not None
-                    public_passed = ran and run_suite(public, code, public["public_test"]) == "pass"
-                    status = run_suite(case, code, case["test"]) if ran else (
-                        "syntax_or_entry" if complete else "incomplete")
-                    row = dict(task_id=case["task_id"], draw=draw, seed=seed, policy=policy,
-                               completion=completion, code=code, ast_hash=fingerprint, passed=status == "pass", status=status,
-                               prompt_ids_sha256=prompt_sha, model_nfe=harness.nfe,
-                               public_passed=public_passed, public_grading_runs=int(ran), official_suite_runs=int(ran),
-                               sampling_seconds=sample_time, grading_seconds=time.perf_counter() - start,
-                               **stats, **metadata)
+                    row = draw_row(harness, case, public, policy, args.length, seed, args.length)
+                    row.update(draw=draw, prompt_ids_sha256=prompt_sha, **metadata)
                     stream.write(json.dumps(row) + "\n")
                     stream.flush()
                     rows.append(row)

@@ -30,11 +30,25 @@ For partial VGB states, fill remaining masks from the frozen draft. The guide as
 
 **Execution boundary.** Bubblewrap starts the candidate and the official checker under different PID, mount and network namespaces. The candidate receives only its program, allowed prompt imports and test arguments. The checker evaluates the actual assertions and alone reports pass. Both run system Python with an empty environment, read-only runtime mounts, process/file/memory limits, a two-CPU-second limit per process and a four-second wall deadline per suite. Unit tests exercise an early exit, a wrong answer, a timeout and isolation from a host file. The text job requires functioning unprivileged bubblewrap and system Python on the compute node. A failed sandbox preflight ends the job before fetching weights. Syntax and entry-point failures are recorded without starting a runner.
 
+**Job 1661.** Of eight draws per decoder, Base passed 1, ReMDM 0, Two-Temperatures 2 and VGB 1. Four tasks at 32 NFE establish that the pipeline runs. The scale-up below measures decoder performance.
+
+### Paired scale-up on CECS
+
+Use 256 answer tokens in eight consecutive 32-token blocks, matching the block size in the LLaDA generation example. Each denoiser call sees the whole masked suffix and completed blocks. Base, ReMDM and Two-Temperatures spend 16 or 32 steps per block at the 128 and 256 NFE caps. VGB uses the same Base block schedule for a 64- or 128-NFE draft and can spend the remaining 64 or 128 evaluations repairing the whole answer. Public success can stop repair early. The pilot's proposal temperatures, remasking parameters and initial eight-position repair mask carry over. [LLaDA generation reference](https://github.com/ML-GSAI/LLaDA/blob/main/generate.py)
+
+The preflight covers all 164 HumanEval and all 257 sanitized MBPP test records. Each shard runs its reference solutions through the actual checker before loading weights. The audit records each reference failure, including timeouts, and the task ID. Each official HumanEval suite stays private. Guidance uses only independently specified examples from the prompt. A task with a passing official reference and no usable public example stays eligible, with structural guidance and an unavailable public score. For MBPP the first published assertion appears in the prompt and guide. Official grading requires the entire published assertion list, including the held-out remainder. Each eligible task keeps its global index across shards, exclusions, caps and checkpoints. Draw seeds are `100003 * index + draw`; decoder order rotates by `index + draw`. [Sanitized MBPP test split](https://huggingface.co/datasets/google-research-datasets/mbpp/viewer/sanitized/test)
+
+**Allocation.** At 0.08 s/NFE, use two draws on every HumanEval task, one on every MBPP task, and a second draw on 40 MBPP tasks selected by a fixed hash of their IDs. Before bridge exclusions, this gives 625 task-draws per policy at each cap, or 240,000 NFE per policy over both caps. The four-policy parent costs an estimated **21.33 GPU-hours** and the two-policy child **10.67 GPU-hours**. The combined 32 GPU-hours leave 8 hours for startup, grading and rate variation within the 40-hour allocation. Four sequential shards receive 6 h 40 min each on the parent and 3 h 20 min each on the child. Run the arrays in dependency order so they share one GPU slot.
+
+On CECS the planner first checks job 1661's sample or summary JSONL and its Slurm log. Set `TEXT_PILOT_LOG` for another location. It divides total sampling and grading seconds by actual model rows. If timing is unavailable, it uses the 0.08 s/NFE assumption for 8B bf16 at roughly 600 tokens. It prints the source, rate, and both checkpoint estimates. With a different measured rate it keeps full HumanEval coverage, assigns paired second draws to up to 16 tasks per suite, fills MBPP coverage, then fills the remaining HumanEval and MBPP second draws in fixed hash order until the joint 32-hour estimate is spent. The plan records every draw count before reference exclusions. If even full HumanEval plus a pass@2 cohort on each suite cannot fit, the preflight reports the incompatible rate.
+
+**Summary.** For each dataset, cap and policy, report the task mean of the unbiased pass@k estimator above for k = 1 and 2. Each estimate includes only tasks with at least k draws and reports that denominator. Also report raw draw counts, tasks solved, passing AST counts per task, summed distinct ASTs and paired task-bootstrap intervals for differences against Base. The common-NFE and common-time summaries charge every draw in order and show the achieved spend. `shard-*/preflight.json` records exclusions and public-example coverage. `samples.jsonl` marks a complete shard and contains the prompt-token hashes, seeds, actual row counts, guide and grading calls, and timings. A retry reuses completed shards and atomically saved task files. Use the original array ID in `TEXT_RUN_ID` to retry under a new Slurm allocation.
+
 ## 2. Feedback training versus inference-time VGB
 
 **Public checkpoint — to verify.** LLaDA 1.5 is reported as a preference-optimized LLaDA using variance-reduced preference optimization (VRPO). The candidate release ID is `GSAI-ML/LLaDA-1.5`. Availability of downloadable weights, exact parent/SFT stage, preference source (human, model or verifiable feedback), reward, license, tokenizer/template, training cost and Transformers 4.57 compatibility are **to verify**. A preference objective alone does not establish human feedback or use of the code reward. The offline workspace contained the weekly report and VGB materials. There was no model-card or weight check here. [Candidate model card](https://huggingface.co/GSAI-ML/LLaDA-1.5) · [LLaDA authors' repository](https://github.com/ML-GSAI/LLaDA)
 
-First check the card, release history, parent revision and paper/training recipe through the CECS proxy. Pin the repository and commit SHA, and inspect file sizes before fetching a shard. Record any intermediate SFT, prompt or data changes. The following paired design can reuse the text job with `TEXT_POLICIES="base vgb"` and a supplied local `LLADA_CHECKPOINT` for each row.
+On the CECS login node, `src.text.verify_checkpoint` reads both model cards, configurations, tokenizer artifacts, templates and Hub file listings at their resolved SHAs. It writes `docs/llada15_checkpoint.json` and `docs/llada15_checkpoint.md`. The note includes file sizes, the card-declared parent and license, tokenizer and chat-template equality, and card evidence for reviewing the lineage. Missing declarations remain unknown. Inspect the parent revision, any intermediate SFT and evidence for the reward before interpreting the comparison. The array uses the recorded SHA for each Hub ID. An existing snapshot directory is also accepted through `LLADA_CHECKPOINT`. Set `TEXT_POLICIES="base vgb"` for an unidentified local child.
 
 | Weights | Base decoding | VGB decoding |
 |---|---|---|
@@ -45,7 +59,38 @@ Define the common reward R(x,y) as one for passing every public example for x an
 
 A public child trained on a different reward supports a **transfer comparison** under the common evaluator. A same-training-reward claim needs evidence that its feedback optimized that reward. If the released lineage or reward differs, retain the transfer rows and plan a separate small adapter experiment using disjoint training prompts, preference pairs constructed with the frozen R, and held-out evaluation prompts. Label machine test feedback as such. Full 8B RL training is outside the pilot. One feedback-trained snapshot and its parent can exceed the entire available disk together. Use shared snapshots or run sequentially when space is available, keeping only the small results in the comparison directory.
 
+Run these commands from the CECS login node with the campus HTTPS proxy exported. The check uses the existing environment. The first merge summarizes all four parent policies. The paired merge checks the two audits, prompts, seeds and budgets and computes the common per-task caps across the four checkpoint/decoder combinations.
+
+```bash
+cd "$HOME/data/sampling"
+mkdir -p "$HOME/data/logs"
+export HF_HOME="$HOME/data/hf_cache" PYTHONDONTWRITEBYTECODE=1
+if [[ -n ${CECS_PROXY_URL:-} ]]; then export https_proxy="$CECS_PROXY_URL" HTTPS_PROXY="$CECS_PROXY_URL"; fi
+py="$HOME/data/envs/mdmvgb/bin/python"
+"$py" -m src.text.verify_checkpoint
+parent=$(LLADA_CHECKPOINT=GSAI-ML/LLaDA-8B-Instruct sbatch --parsable src/text/cecs.sbatch)
+parent=${parent%%;*}
+child=$(LLADA_CHECKPOINT=GSAI-ML/LLaDA-1.5 sbatch --parsable --dependency="afterok:$parent" --time=03:20:00 src/text/cecs.sbatch)
+child=${child%%;*}
+echo "Parent $parent, child $child"
+```
+
+After both arrays finish, run the merges in the same shell using the printed job IDs.
+
+```bash
+root=outputs/cecs/text_v2
+"$py" -m src.text.merge "$root/$parent"
+"$py" -m src.text.merge "$root/$child"
+"$py" -m src.text.merge "$root/$parent" --child "$root/$child"
+```
+
+For example, retry shard 2 of the parent with `TEXT_RUN_ID="$parent" LLADA_CHECKPOINT=GSAI-ML/LLaDA-8B-Instruct sbatch --array=2%1 src/text/cecs.sbatch`. A failed parent dependency needs the child resubmitted against the successful retry after the other parent shards finish. Each run writes under `outputs/cecs/text_v2/<array-job-id>/`. Each shard keeps stage timings in `docs/04_runtime_log.md` inside its output directory. The shared HF cache holds weights and benchmark downloads. Existing datasets can be supplied with `HUMANEVAL_FILE` (official JSONL or gzip) and `MBPP_FILE` (JSON array for the sanitized test split).
+
 ## 3. Maze repair on a learned proposal
+
+### Protocol v1 and results
+
+**CECS job 1662.** On 6 × 6, 8 × 8 and 10 × 10 grids with 216 held-out boards per size and three seeds, L2R regeneration reached approximately 100% goals at matched cost. On 10 × 10 `corrupt_early` at B = 1,024 the reported goal rates were 0.076 for any-position VGB and 1.0 for L2R. The suffix was disposable and the metric stopped at the first goal. L2R could erase the damaged draft and repeatedly produce a high-ranked feasible shortest path. Exact completion lookahead made each greedy extension viable, so these goal rates alone cannot establish the accuracy of the unaided learned proposal or the benefit of earlier edits for distinct outputs.
 
 **CECS job 1639.** Both policies reached the goal on all 16 held-out 4 × 4 boards in both conditions. Goal rate saturated at the pilot cap of 64 model rows. Left-to-right returned shorter paths and spent fewer verifier calls. Entries are means per board. Excess counts moves to first arrival minus BFS distance.
 
@@ -79,6 +124,26 @@ In job 1639, with `m` masks, any-position scored four reveals at each mask and o
 **Matched budgets.** Charge one NFE per denoiser row and one verifier call per uncached evaluation, including a fresh final grade reserved at every cap. Report `NFE + w × verifier_calls` at unit weight and at an explicit default `w = 0.25` for sensitivity. Measure sampling seconds separately. At caps 32, 64, 128, 256, 512 and 1,024, report goal rate, successes, denominator, mean actual spend, mean NFE, mean verifier calls, backward edits, lost suffix actions and mean BFS excess among affordable successes (null for zero successes). Stop on the first completed success. Budget-independent proposals allow one trajectory to supply both curves. Take its longest affordable sequence of calls, counting work spent on a partially scored shortlist. Only commit an edit after scoring its candidates. All failed and incomplete returns stay in the denominator.
 
 Under `outputs/maze/<job-id>/`, `summary.jsonl` contains per-seed and pooled curve points, and `goal-rate-*.png` plots the pooled curves by grid, case and weight. Each pooled point covers 648 board-seed draws on 216 distinct boards. `paths.jsonl` records paired inputs, output and counters at the largest cap under the cheaper weight, and the cost and outcome at every curve point. Raw counters distinguish verifier requests, cache hits, value calls, reward calls and final grading. Use the board index and seed to compare repairs on the same input.
+
+### Protocol v2
+
+**Hypothesis.** At 128 model NFE, the ability to revise an early move while retaining later draft moves will yield more distinct correct repairs per board than regenerating the mutable prefix L2R with the suffix in view. Repeated recovery of one easy path earns one distinct output. Regeneration may win if sampling fresh prefixes explores more alternatives per row. A second comparison measures the cost of ignoring the required suffix during generation.
+
+**Paired inputs.** Use the v1 10 × 10 grid (0.38 walls, 29 slots) to revisit the 0.076 versus 1.0 result. In the fixed v1 pool of 216 test layouts (board seed 1901), draw one uniform shortest demonstration per board using a separate deterministic board-index seed. Split its actions after the first half (round down). Lock the remaining actions, EOS and PAD at their original indices. Count successful completions of the entirely masked prefix with the exact verifier. Take the first 64 boards with at least three such routes, or all qualifying boards if fewer. Report the pool and retained counts. This filter ensures that the suffix itself permits diversity. In the mutable half, replace action zero with a boundary collision, mask odd indices and keep the other draft moves visible. After correcting the early error, multiple slots still need to be filled. All seeds and arms receive the same board, damaged draft and boundary. The clean prefix is withheld from search.
+
+**Arms.** Fit the v1 proposal at the original strength (3,000 training boards, 1,200 updates) for each seed 461–463. Use the same checkpoint and draw seed within each board/seed pair. All arms know the route length through the fixed EOS/PAD tail. All use the same exact completion value, binary goal reward and proposal temperature 1.
+
+| Arm | One attempt |
+|---|---|
+| L2R regenerate | Erase all actions, reveal from the left, then grade the completed route against the original locked suffix. A goal with a different suffix earns zero. |
+| L2R constrained | Erase the damaged prefix. The collision in slot zero forces a prefix decoder to roll back to the start. Keep the full locked suffix in every model and verifier input. Sample the next token with weight equal to its model probability times the child completion value, as in the regenerate arm. |
+| Any-position VGB | Start from the damaged draft. Apply the v1 singleton reveal/remask kernel anywhere in the mutable prefix, considering every editable position, with λ = γ = 1 and backward multiplier 0.25. Keep the locked suffix in every model and verifier input. |
+
+**Budget and metrics.** For each board, seed and arm, spend exactly 32, 128 and 256 cumulative model rows along one stream. Each selected edit uses one denoiser row. Grade every completed attempt, then restart from that arm's starting state even after a duplicate. Count only selected complete outputs. An unfinished attempt consumes its rows. Count distinct accepted direction strings separately within each board/seed stream, through first arrival at G. Also report completed attempts, raw goals before suffix grading, accepted outputs including duplicates, fraction of streams with any accepted output, actual NFE and verifier calls (uncached partial values, terminal rewards and fresh grades). An early remask counts a selected removal at slot zero while a later mutable action is still visible. Cache search values within each stream. Input construction and training are outside inference cost. Separate verifier counts expose the extra work of scoring many VGB candidates.
+
+**Inference and decision.** Average within-board paired differences in distinct counts over the three seeds, then average boards equally. Resample whole boards with replacement 2,000 times (seed 1901), keeping all seeds and arms together, for percentile 95% intervals. The single primary contrast is VGB minus constrained L2R at 128 NFE. A lower endpoint above zero supports the hypothesis under this model-NFE budget. An upper endpoint below zero favors constrained L2R. An interval touching or crossing zero is inconclusive. Other budgets and both contrasts with full regeneration (VGB and constrained L2R) are descriptive. Keep the selection, primary budget and rule fixed when reporting results.
+
+From the repository root with the CECS log directory in place, run `sbatch src/maze/cecs_v2.sbatch`. Under `outputs/cecs/maze_v2/$SLURM_JOB_ID/`, `summary.json` and `table.txt` contain arm means, paired contrasts and the primary decision. `boards.jsonl` retains the paired inputs, first discovery of each accepted route and cumulative counters. The job runs CPU tests before training. With 64 boards the sweep uses 147,456 inference rows and three fits. Budget roughly 0.5–2 hours on one RTX 5090 assuming 5–35 ms per inference row plus training and setup. This estimate awaits CECS stage timings.
 
 ## CECS cost and execution
 
