@@ -5,16 +5,16 @@
 \newcommand{\U}{$U_{95}$}
 \newcommand{\Unine}{$U_{95}^{\leq 9}$}
 \newcommand{\metricstable}[1]{%
-  \begingroup\small\setlength{\tabcolsep}{2.5pt}
-  \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrrrrrr@{}}
+  \begingroup\footnotesize\setlength{\tabcolsep}{2pt}
+  \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}l*{11}{r}@{}}
     \toprule
     & \multicolumn{4}{c}{Full-run quality}
     & \multicolumn{2}{c}{NFE/output}
-    & \multicolumn{2}{c}{Diversity}
+    & \multicolumn{3}{c}{Diversity}
     & \multicolumn{2}{c}{\U{} at budget} \\
-    \cmidrule(lr){2-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}\cmidrule(l){10-11}
+    \cmidrule(lr){2-5}\cmidrule(lr){6-7}\cmidrule(lr){8-10}\cmidrule(l){11-12}
     Method & \U & Pass95 (\%) & Valid (\%) & QED & Model & Verifier
-    & \Unine & Scaffolds & 214,000 & 1,000,000 \\
+    & \Unine & Scaffolds & Dup.\ (\%) & 214,000 & 1,000,000 \\
     \midrule
     \input{#1}
   \end{tabular*}\endgroup}
@@ -32,13 +32,16 @@ QED at least 0.5614854131280362. \U{} counts distinct passing canonical
 SMILES. \Unine{} counts those with at most nine RDKit heavy atoms, the QM9
 size limit. The scaffold count uses distinct nonempty Bemis--Murcko scaffolds
 among passing molecules. Pass95 and validity use all outputs as their
-denominator. Mean QED uses valid outputs.
+denominator. Mean QED uses valid outputs. The duplicate rate is the share of
+passing outputs that repeat an earlier passing molecule,
+$1-U_{95}/\mathrm{Pass95\ count}$. It is undefined when no output passes.
 
 \begin{table}[ht]
   \centering\metricstable{qm9-table.tex}
   \caption{CECS results ordered by \U{}. ReMDM and Two-Temperatures use
-  $N=16$ from job~\njob. The other methods come from job~\fulljob.
-  A dash indicates incomplete verifier logging or a budget above the run total.}
+  $N=16$ from job~\njob. VGB-Tree, when available, uses the selected round-4
+  seed-0 run. The remaining methods use job~\fulljob.
+  A dash marks an undefined metric, incomplete verifier logging or a budget above the run total.}
   \label{tab:qm9}
 \end{table}
 
@@ -47,13 +50,15 @@ Each budget admits the longest output prefix whose cumulative logged model
 NFE fits. Failed and repeated outputs consume their recorded cost.
 The verifier column reports learned verifier evaluations per output.
 
+\input{figure-note.tex}
+\IfFileExists{./u95-cost.pdf}{%
 \begin{figure}[ht]
   \centering\includegraphics[width=0.94\linewidth]{u95-cost.pdf}
   \caption{Distinct Pass95 molecules discovered as model evaluations accumulate
   (log scale). Each curve ends at its measured total. Vertical lines mark the
   two budgets in Table~\ref{tab:qm9}.}
   \label{fig:cost}
-\end{figure}
+\end{figure}}{}
 
 \clearpage
 \subsection{Sequential Monte Carlo}
@@ -72,8 +77,8 @@ Model NFE charges every evaluated particle, including discarded particles.
 SMC-all charges the shared cost at the first output of each population.
 \input{smc-results.tex}
 
-\subsection{Tree-Backtrack}
-\paragraph{Version 1.}
+\subsection{Tree search with backtracking: four design rounds}
+\paragraph{Round 1 and size drift.}
 \input{tree-v1.tex}
 The original tree revealed whichever masked position had the most confident
 token. This can fix an atom before the end-of-sequence position is resolved.
@@ -82,36 +87,49 @@ score can further suppress end-of-sequence and padding tokens. These choices
 can shift the size distribution toward larger molecules. Both arms used the
 same reveal rule, so the evidence for this mechanism is observational.
 
-\paragraph{Version 2.}
-The revised tree reveals positions from left to right, preserves the model
-probabilities of available end-of-sequence and padding tokens, and closes
-the suffix at end-of-sequence. A seed-1 pilot selects terminal repair or
-forward-only search for the seed-0 comparison.
-\input{tree-v2.tex}
-
+\IfFileExists{./heavy-atoms.pdf}{%
 \begin{figure}[ht]
   \centering\includegraphics[width=0.86\linewidth]{heavy-atoms.pdf}
   \caption{Heavy atoms per passing output. Each method's histogram sums to
   100\%, including repeat outputs. The dashed vertical line separates molecules
   within the nine-heavy-atom limit from larger ones. Tree v1 uses the repair arm.}
   \label{fig:size}
-\end{figure}
+\end{figure}}{}
+
+\paragraph{Seed-1 pilots.}
+Each pilot used 512 validation slots. Round 1 compared drawdown-triggered
+repair with forward-only search. Round 2 revealed positions from left to right,
+preserved end-of-sequence and padding probabilities, and tested repair after
+a failed terminal check. Round 3 shared a frontier of prefixes and spent up to
+$B$ model evaluations per slot. A slot could yield several distinct passes.
+Round 4 returned to the VGB-Momentum walk and added a cross-slot cache,
+exclusion of repeated passing molecules and a penalty for revisiting parents
+of known terminal children.
+
+The table gives whole-pilot counts for the repair comparisons and budget
+or memory variants. Round 1 logged unrestricted coverage only. The decisions
+below the table use each round's matched-cost criterion.
+\input{tree-pilots.tex}
+
+\paragraph{Round 4 on seed 0.}
+On both cost axes, the selected arm must at least tie Momentum in \Unine{}
+at their smaller total spend and strictly exceed Momentum at Momentum's full
+spend. Adjusted cost adds $0.1367$ times the learned verifier count to model NFE.
+\input{tree-round4.tex}
 
 \clearpage
-\subsection{Future plan status}
-\paragraph{Maze v1.}
-Both policies solved all 16 held-out $4\times4$ mazes from both starts.
-Left-to-right search took shorter paths and used fewer model and verifier
-calls. The protocol favored this control. The reward gave full credit for
-any first arrival, demonstrations included detours, and the control greedily
-chose feasible extensions while the any-position policy sampled among them.
-\IfFileExists{./maze.tex}{\input{./maze.tex}}{}
+\section{Experiments beyond QM9}
+\subsection{Maze repair}
+Version 1 measures whether a search reaches the goal. Version 2 counts
+distinct repairs that reach the goal and preserve the locked suffix. Its
+primary contrast compares any-position VGB with constrained left-to-right
+(L2R) regeneration at 128 model NFE.
+\input{maze.tex}
 
-\paragraph{LLaDA pilot.}
-The pilot covers code generation and executable grading on four HumanEval
-tasks. Its scope is pipeline validation. Comparing decoder quality requires
-a larger held-out evaluation.
-\IfFileExists{./text.tex}{\input{./text.tex}}{}
+\subsection{Text generation with executable grading}
+The LLaDA scale-up evaluates generated code on HumanEval and sanitized MBPP.
+A passing draw satisfies the task's official suite.
+\input{text.tex}
 
 \appendix
 \section{Single-candidate baselines}
