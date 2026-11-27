@@ -3,10 +3,10 @@ import math
 
 DIFFUSION_BASELINES = {"ReMDM", "Two-Temperatures", "Temperature"}
 VGR_ALGORITHMS = {"VGR", "VGR-SWR"}
-ALGORITHMS = {"Base", "BoN", "BoN-MMR", "CARS", "VGR", "VGR-SWR", "VGB", "VGB-Momentum", "SMC"} | DIFFUSION_BASELINES
+ALGORITHMS = {"Base", "BoN", "BoN-MMR", "CARS", "VGR", "VGR-SWR", "VGB", "VGB-Momentum", "SMC", "Tree-Backtrack"} | DIFFUSION_BASELINES
 VALUE_GUIDED_ALGORITHMS = {"BoN", "VGR", "VGR-SWR", "VGB", "VGB-Momentum"}
 VGB_ALGORITHMS = {"VGB", "VGB-Momentum"}
-ALGORITHM_CONFIG_KEYS = {"BoN", "BoN-MMR", "VGR-SWR", "CARS", "value_guidance", "SMC"} | DIFFUSION_BASELINES
+ALGORITHM_CONFIG_KEYS = {"BoN", "BoN-MMR", "VGR-SWR", "CARS", "value_guidance", "SMC", "Tree-Backtrack"} | DIFFUSION_BASELINES
 CARS_CONFIG_KEYS = {
     "batch_size", "length", "max_steps", "max_steps_multiplier",
     "prune_terminal_tokens", "reward_threshold", "stop_on_eos", "temperature",
@@ -114,6 +114,13 @@ def apply_budget_overrides(config, algorithm, n=None, max_steps_multiplier=None)
             _section(_section(config, "algorithms"), "CARS")["max_steps_multiplier"] = multiplier
         return
 
+    if algorithm == "Tree-Backtrack":
+        if n is not None:
+            raise ValueError("Tree-Backtrack uses --max-steps-multiplier for its move budget")
+        if max_steps_multiplier is not None:
+            _section(_section(config, "algorithms"), algorithm)["max_steps_multiplier"] = max_steps_multiplier
+        return
+
     if algorithm in VGB_ALGORITHMS:
         if n is not None and max_steps_multiplier is not None and n != max_steps_multiplier:
             raise ValueError("--N and --max-steps-multiplier must match when both are provided")
@@ -130,6 +137,35 @@ def apply_budget_overrides(config, algorithm, n=None, max_steps_multiplier=None)
 
 def algorithm_slug(algorithm):
     return str(algorithm).lower().replace("-", "_")
+
+
+def tree_backtrack_config(config):
+    cfg = {
+        "temperature": dict_section(config, "generation").get("temperature", 1.0),
+        "shortlist": 4, "max_steps_multiplier": 3, "backtrack_window": 4,
+        "max_backtracks": 2, "drop_ratio": 0.5,
+        "cache": True, "exclusion": True, "backtracking": True,
+    }
+    section = _algorithms_config(config).get("Tree-Backtrack", {})
+    if not isinstance(section, dict):
+        raise TypeError("algorithms.Tree-Backtrack must be a mapping")
+    unknown = set(section) - set(cfg)
+    if unknown:
+        raise ValueError(f"Unknown algorithms.Tree-Backtrack keys: {sorted(unknown)}")
+    cfg.update(section)
+    for key in ("shortlist", "max_steps_multiplier", "backtrack_window", "max_backtracks"):
+        if type(cfg[key]) is not int or cfg[key] < 1:
+            raise ValueError(f"Tree-Backtrack.{key} must be a positive integer")
+    for key in ("cache", "exclusion", "backtracking"):
+        if not isinstance(cfg[key], bool):
+            raise ValueError(f"Tree-Backtrack.{key} must be boolean")
+    for key in ("temperature", "drop_ratio"):
+        value = cfg[key]
+        if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value) or value <= 0:
+            raise ValueError(f"Tree-Backtrack.{key} must be finite and positive")
+    if cfg["drop_ratio"] > 1:
+        raise ValueError("Tree-Backtrack.drop_ratio must be at most one")
+    return cfg
 
 
 def smc_config(config):

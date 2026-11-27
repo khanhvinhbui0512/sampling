@@ -19,6 +19,7 @@ from src.algorithms.config import (
     bon_mmr_config,
     diffusion_baseline_config,
     smc_config,
+    tree_backtrack_config,
     value_guidance_config,
     value_guidance_section,
 )
@@ -29,6 +30,7 @@ from src.algorithms.vgb import sample_vgb
 from src.algorithms.vgb_momentum import sample_vgb_momentum
 from src.algorithms.vgr import sample_vgr
 from src.algorithms.smc import sample_smc
+from src.algorithms.tree_backtrack import sample_tree_backtrack
 # from tasks import evaluate_rows, load_harness, load_task_module, load_verifier, normalize_task_name
 from utils import (
     add_nfe_metrics,
@@ -106,8 +108,12 @@ def reward_result(
     return {"reward": reward, "ok": bool(reward > 0.0)}
 
 
-def build_row(task_module, example, harness, text, state, stats):
-    result = reward_result(task_module, example, harness, text, state=state)
+def build_row(task_module, example, harness, text, state, stats, *, qm9_info=None):
+    if qm9_info is None:
+        result = reward_result(task_module, example, harness, text, state=state)
+    else:
+        reward = float(qm9_info["reward"])
+        result = {"reward": reward, "ok": reward > 0}
     row = {
         "example": example_json(task_module, example),
         "output": text,
@@ -121,7 +127,9 @@ def build_row(task_module, example, harness, text, state, stats):
             row[key] = value
     if state is not None:
         row["state_ids"] = [int(x) for x in state]
-    if hasattr(task_module, "row_info"):
+    if qm9_info is not None:
+        row.update(qm9_info)
+    elif hasattr(task_module, "row_info"):
         row.update(task_module.row_info(example, text))
     return row
 
@@ -415,6 +423,12 @@ def run_smc(task_module, harness, verifier, examples, config, rank=0):
             for example, sample in zip(examples, samples)]
 
 
+def run_tree_backtrack(task_module, harness, verifier, examples, config):
+    samples = sample_tree_backtrack(harness, task_module, examples, verifier, tree_backtrack_config(config))
+    return [build_row(task_module, example, harness, sample["output"], sample["state"], sample["stats"],
+                      qm9_info=sample.get("info")) for example, sample in zip(examples, samples)]
+
+
 def run_value_guided(
     task_module,
     harness,
@@ -534,7 +548,7 @@ def main(args: argparse.Namespace):
             config.setdefault("algorithms", {}).setdefault(args.algorithm, {})[key] = args.token_temperature
         elif args.algorithm in {"Base", "BoN"}:
             config.setdefault("generation", {})["temperature"] = args.token_temperature
-        elif args.algorithm in {"BoN-MMR", "CARS", "VGR-SWR", "SMC"}:
+        elif args.algorithm in {"BoN-MMR", "CARS", "VGR-SWR", "SMC", "Tree-Backtrack"}:
             config.setdefault("algorithms", {}).setdefault(args.algorithm, {})["temperature"] = args.token_temperature
         else:
             value_guidance_section(config)["temperature"] = args.token_temperature
@@ -572,17 +586,27 @@ def main(args: argparse.Namespace):
             raise ValueError("SMC options require --algorithm SMC")
         config.setdefault("algorithms", {}).setdefault("SMC", {}).update(
             {key: value for key, value in smc_options.items() if value is not None})
+    tree_options = {key: getattr(args, f"tree_{key}", None) for key in ("cache", "exclusion", "backtracking")}
+    if any(value is not None for value in tree_options.values()):
+        if args.algorithm != "Tree-Backtrack":
+            raise ValueError("Tree search options require --algorithm Tree-Backtrack")
+        config.setdefault("algorithms", {}).setdefault("Tree-Backtrack", {}).update(
+            {key: value for key, value in tree_options.items() if value is not None})
     if args.count is not None:
         config.setdefault("data", {})["count"] = int(args.count)
     value_guidance_cfg = value_guidance_section(config)
     apply_budget_overrides(config,args.algorithm,n=args.N,max_steps_multiplier=args.max_steps_multiplier,)
     if args.algorithm == "SMC":
         smc_config(config)
+    elif args.algorithm == "Tree-Backtrack":
+        if args.K is not None:
+            config.setdefault("algorithms", {}).setdefault(args.algorithm, {})["shortlist"] = int(args.K)
+        tree_backtrack_config(config)
     elif args.algorithm in DIFFUSION_BASELINES:
         diffusion_baseline_config(config, args.algorithm)  # Validate before loading weights.
     elif args.algorithm == "BoN-MMR":
         bon_mmr_config(config)
-    if args.K is not None:
+    if args.K is not None and args.algorithm != "Tree-Backtrack":
         if args.algorithm == "SMC":
             raise ValueError("SMC uses --particles; --K belongs to value-guided candidate methods")
         value_guidance_cfg["K"] = args.K if str(args.K).lower() == "all" else int(args.K)
@@ -603,8 +627,8 @@ def main(args: argparse.Namespace):
 
     device = args.device or dist_info.get("device")
     try:
-        if args.algorithm == "BoN-MMR" and dist_info.get("distributed"):
-            raise ValueError("BoN-MMR requires one process so the archive is global to the run")
+        if args.algorithm in {"BoN-MMR", "Tree-Backtrack"} and dist_info.get("distributed"):
+            raise ValueError(f"{args.algorithm} requires one process so the archive is global to the run")
         examples = load_examples(task_module, config)
         count = config.get("data", {}).get("count")
         if count is not None and int(count) >= 0:
@@ -645,6 +669,8 @@ def main(args: argparse.Namespace):
             sampling_started = time.perf_counter()
             if args.algorithm == "SMC":
                 rows = run_smc(task_module, harness, verifier, examples, config, rank=rank)
+            elif args.algorithm == "Tree-Backtrack":
+                rows = run_tree_backtrack(task_module, harness, verifier, examples, config)
             else:
                 rows = run_value_guided(task_module, harness, verifier, examples, config, args.algorithm, rank=rank)
 
@@ -673,6 +699,13 @@ def main(args: argparse.Namespace):
             metrics["sampler_config"] = smc_config(config)
             metrics["smc_resampling_events"] = sum(row["stats"]["smc_resampling_events"] for row in rows)
             metrics["cost_scope"] = "Model NFE with verifier rows reported separately; shared populations charged in full before their first output"
+        elif args.algorithm == "Tree-Backtrack":
+            metrics["sampler_config"] = tree_backtrack_config(config)
+            for key in ("verifier_nfe", "model_cache_hits", "verifier_cache_hits", "cache_hits",
+                        "scorer_evaluations", "canonical_duplicates", "excluded_tokens", "backward", "partial_backtracks"):
+                metrics[key] = sum(row["stats"][key] for row in rows)
+            if metrics["verifier_nfe"] != metrics["verifier_evaluations"]:
+                raise RuntimeError("Tree-Backtrack row costs disagree with the verifier's evaluation counter")
         elif args.algorithm in DIFFUSION_BASELINES:
             metrics["sampler_config"] = diffusion_baseline_config(config, args.algorithm)
         elif args.algorithm == "BoN-MMR":
@@ -707,13 +740,15 @@ if __name__ == "__main__":
     parser.add_argument("--smc-ess-threshold", type=float, default=None)
     parser.add_argument("--smc-resampling", choices=["systematic", "multinomial"], default=None)
     parser.add_argument("--smc-terminal-resample", action=argparse.BooleanOptionalAction, default=None)
+    for key in ("cache", "exclusion", "backtracking"):
+        parser.add_argument(f"--tree-{key}", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--mmr-lambda", type=float, default=None)
     parser.add_argument("--archive-size", type=int, default=None, help="Fingerprint archive capacity; 0 keeps all. Canonical memory is unbounded.")
     parser.add_argument("--two-temperatures-mode", choices=["tlc", "tct"], default=None)
     parser.add_argument("--remdm-eta", type=float, default=None)
     parser.add_argument("--remdm-schedule", choices=["rescale", "cap"], default=None)
     parser.add_argument("--K", default=None)
-    parser.add_argument("--max-steps-multiplier", type=int, default=None, help="Set the CARS/VGB step budget multiplier directly.")
+    parser.add_argument("--max-steps-multiplier", type=int, default=None, help="Set the CARS/VGB/Tree-Backtrack move budget multiplier.")
     parser.add_argument("--output", default=None)
     parser.add_argument("--verifier", default=None)
     main(parser.parse_args())
