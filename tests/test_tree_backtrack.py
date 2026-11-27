@@ -1,6 +1,9 @@
 import math
+import random
 import sys
 import unittest
+from collections import Counter
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import torch
@@ -71,7 +74,7 @@ class TreeBacktrackTests(unittest.TestCase):
         for cache in (True, False):
             torch.manual_seed(31)
             harness, verifier = Harness(), Verifier()
-            samples = sample_tree_backtrack(harness, Task, [{}] * 9, verifier, {"cache": cache})
+            samples = sample_tree_backtrack(harness, Task, [{}] * 9, verifier, {"cache": cache, "backtracking": True})
             stats = [sample["stats"] for sample in samples]
             outputs = [sample["output"] for sample in samples]
             self.assertEqual(len(set(outputs[:8])), 8)
@@ -101,7 +104,8 @@ class TreeBacktrackTests(unittest.TestCase):
                 return scores
 
         harness = PositionHarness()
-        sample = sample_tree_backtrack(harness, Task, [{"initial_state": [2, 0, 0]}], Verifier())[0]
+        sample = sample_tree_backtrack(harness, Task, [{"initial_state": [2, 0, 0]}], Verifier(),
+                                       {"reveal_policy": "confidence"})[0]
         self.assertEqual(harness.calls, [(2, 0, 0), (2, 0, 1)])
         self.assertEqual(sample["state"][0], 2)
 
@@ -117,21 +121,65 @@ class TreeBacktrackTests(unittest.TestCase):
         with patch("src.algorithms.tree_backtrack.torch.multinomial", side_effect=choose_second):
             sample = sample_tree_backtrack(harness, Task, [{"initial_state": [0]}], verifier)[0]
         self.assertEqual(sample["output"], "B")
-        self.assertEqual(sample["stats"]["verifier_nfe"], 3)
+        self.assertEqual(sample["stats"]["verifier_nfe"], 2)
+
+    def test_prefix_preserves_eos_and_pad_mass_below_shortlist(self):
+        class PositionHarness(Harness):
+            tokenizer = SimpleNamespace(eos_token_id=None, sep_token="<eos>", sep_token_id=1, pad_token_id=3)
+
+            def logits_batch(self, prompts, states):
+                scores = super().logits_batch(prompts, states).clone()
+                scores[:, 2, 4] = 50  # An almost certain atom far to the right.
+                return scores
+
+            def decode_state(self, state):
+                return str(state)
+
+        harness = PositionHarness((-math.inf, math.log(.10), math.log(.30), math.log(.05), math.log(.55)))
+        example = {"initial_state": [4, 0, 0, 4]}
+        verifier = Verifier({(4, 1, 3, 4): 0.0001, (4, 3, 0, 4): 1000.0})
+
+        def choose_eos(probs, count):
+            torch.testing.assert_close(probs, probs.new_tensor([.85, .10, .05]))
+            return torch.tensor([1])
+
+        with patch("src.algorithms.tree_backtrack.torch.multinomial", side_effect=choose_eos):
+            sample = sample_tree_backtrack(harness, Task, [example], verifier, {"shortlist": 1})[0]
+        self.assertEqual(harness.calls, [(4, 0, 0, 4)])
+        self.assertEqual(sample["state"], [4, 1, 3, 4])
+        self.assertEqual(sample["stats"]["first_eos_position"], 1)
+        self.assertEqual(sample["stats"]["eos_reveal_step"], 1)
+        self.assertEqual(sample["stats"]["suffix_reveals"], 0)
+        self.assertEqual(sample["stats"]["verifier_nfe"], 1)
+
+    def test_pad_and_unrelated_sep_continue_and_existing_eos_preserves_prefix(self):
+        harness = Harness((-math.inf, 0, -math.inf, -math.inf))
+        harness.tokenizer = SimpleNamespace(eos_token_id=None, sep_token="<sep>", sep_token_id=1, pad_token_id=3)
+        harness.eos_id = 1  # The harness falls back to any SEP. Only literal <eos> truncates QM9.
+        example = {"initial_state": [3, 0, 0]}
+        sample = sample_tree_backtrack(harness, Task, [example], Verifier())[0]
+        self.assertEqual(sample["state"], [3, 1, 1])
+        self.assertIsNone(sample["stats"]["first_eos_position"])
+        harness.tokenizer.sep_token = "<eos>"
+        harness.token_logits = (-math.inf, -math.inf, -math.inf, 0)
+        sample = sample_tree_backtrack(harness, Task, [{"initial_state": [0, 0, 1, 0]}], Verifier())[0]
+        self.assertEqual(sample["state"], [3, 3, 1, 3])
+        self.assertEqual(sample["stats"]["forward"], 2)
 
     def test_drawdown_remasks_two_tokens_to_the_higher_value_ancestor(self):
         scores = {(0, 0, 0, 0): 0.2, (1, 0, 0, 0): 0.8,
                   (1, 1, 0, 0): 0.7, (1, 1, 1, 0): 0.1}
-        for backtracking in (True, False):
+        for backtracking, trigger in ((True, "drawdown"), (True, "terminal"), (False, "drawdown")):
             sample = sample_tree_backtrack(
                 Harness(), Task, [{"initial_state": [0] * 4}], Verifier(scores),
-                {"shortlist": 1, "backtracking": backtracking},
+                {"shortlist": 1, "backtracking": backtracking, "backtrack_trigger": trigger},
             )[0]
             s = sample["stats"]
-            self.assertEqual(sample["output"], "ABAA" if backtracking else "AAAA")
-            self.assertEqual(s["backward"], int(backtracking))
-            self.assertEqual(s["partial_backtracks"], int(backtracking))
-            self.assertEqual(s["remasked_tokens"], 2 if backtracking else 0)
+            repaired = backtracking and trigger == "drawdown"
+            self.assertEqual(sample["output"], "ABAA" if repaired else "AAAA")
+            self.assertEqual(s["backward"], int(repaired))
+            self.assertEqual(s["partial_backtracks"], int(repaired))
+            self.assertEqual(s["remasked_tokens"], 2 if repaired else 0)
             self.assertEqual(s["steps"], s["forward"] + s["backward"])
 
     def test_last_moves_go_to_a_reachable_leaf(self):
@@ -140,7 +188,7 @@ class TreeBacktrackTests(unittest.TestCase):
         verifier = Verifier({(1, 1, 0, 0): 0.01})
         sample = sample_tree_backtrack(
             Harness(), Task, [{"initial_state": [0] * 4}], verifier,
-            {"shortlist": 1, "max_steps_multiplier": 1},
+            {"shortlist": 1, "max_steps_multiplier": 1, "backtracking": True, "backtrack_trigger": "drawdown"},
         )[0]
         self.assertEqual(sample["output"], "AAAA")
         self.assertEqual(sample["stats"]["steps"], 4)
@@ -159,7 +207,7 @@ class TreeBacktrackTests(unittest.TestCase):
         with patch.object(qm9_task, "REWARD_THRESHOLD", 0.0):
             def run(exclusion):
                 harness = SmilesHarness((-math.inf, 0.0, 0.0, 0.0))
-                cfg = {"algorithms": {"Tree-Backtrack": {"shortlist": 1, "exclusion": exclusion}}}
+                cfg = {"algorithms": {"Tree-Backtrack": {"shortlist": 1, "exclusion": exclusion, "backtracking": True}}}
                 return run_tree_backtrack(qm9_task, harness, Verifier(), examples, cfg)
 
             full = run(True)
@@ -170,6 +218,9 @@ class TreeBacktrackTests(unittest.TestCase):
         self.assertEqual(full[1]["stats"]["canonical_duplicates"], 1)
         self.assertEqual(full[1]["stats"]["scorer_evaluations"], 2)
         self.assertEqual(full[1]["stats"]["backward"], 1)
+        self.assertEqual(full[1]["stats"]["partial_backtracks"], 0)
+        self.assertEqual(full[1]["heavy_atoms"], 3)
+        self.assertIsNone(full[-1]["heavy_atoms"])
         self.assertEqual(full[1]["stats"]["nfe"], 0)
         self.assertTrue(full[1]["pass95"])
         self.assertFalse(full[-1]["valid"])
@@ -217,10 +268,12 @@ class TreeBacktrackTests(unittest.TestCase):
     def test_config_and_model_contracts(self):
         self.assertIn("Tree-Backtrack", ALGORITHMS)
         config = {}
+        self.assertFalse(tree_backtrack_config(config)["backtracking"])
         apply_budget_overrides(config, "Tree-Backtrack", max_steps_multiplier=5)
         self.assertEqual(tree_backtrack_config(config)["max_steps_multiplier"], 5)
         for options in ({"shortlist": 0}, {"temperature": math.nan}, {"drop_ratio": 1.1},
-                        {"cache": "false"}, {"backtracking": 1}, {"wrong": True}):
+                        {"cache": "false"}, {"backtracking": 1}, {"reveal_policy": "unknown"},
+                        {"backtrack_trigger": "unknown"}, {"wrong": True}):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 tree_backtrack_config({"algorithms": {"Tree-Backtrack": options}})
         with self.assertRaisesRegex(ValueError, "verifier"):
@@ -230,6 +283,106 @@ class TreeBacktrackTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "non-mask"):
             sample_tree_backtrack(Harness((0.0, -math.inf)), Task, [{}], Verifier())
         self.assertEqual(sample_tree_backtrack(Harness(), Task, []), [])
+
+
+class VerifierLoggingTests(unittest.TestCase):
+    def test_guided_logging_preserves_batches_rows_and_rng(self):
+        from src.qm9 import utils
+        with patch.dict(sys.modules, {"utils": utils}):
+            from src.qm9 import inference
+
+        class GuidedTask(Task):
+            @staticmethod
+            def reward(example, text):
+                return float("B" in text)
+
+        class RecordingVerifier(Verifier):
+            def __init__(self):
+                super().__init__()
+                self.owners = []
+
+            def values(self, examples, states, harness):
+                self.owners.append([e["slot"] for e in examples])
+                return super().values(examples, states, harness)
+
+        examples = [{"slot": idx, "initial_state": [0] * n} for idx, n in enumerate((3, 1, 3))]
+        cfg = {"algorithms": {"value_guidance": {"L_f": 2, "K": 2, "max_steps_multiplier": 3,
+               "stop_on_eos": False, "terminal": {"reject": "backtrack", "force_complete": False}}}}
+        for algorithm in ("VGB", "VGB-Momentum", "VGR"):
+            with self.subTest(algorithm=algorithm):
+                def run():
+                    random.seed(19)
+                    torch.manual_seed(19)
+                    verifier = RecordingVerifier()
+                    rows = inference.run_value_guided(GuidedTask, Harness(), verifier, examples, cfg, algorithm, rank=1)
+                    return rows, verifier, torch.get_rng_state(), random.getstate()
+
+                with patch.object(inference, "_CountingVerifier", lambda verifier, counts: verifier):
+                    original, raw, torch_state, random_state = run()
+                logged, observed, final_torch, final_random = run()
+                self.assertEqual(raw.batches, observed.batches)
+                self.assertEqual(raw.owners, observed.owners)
+                self.assertTrue(torch.equal(torch_state, final_torch))
+                self.assertEqual(random_state, final_random)
+                counts = Counter(idx for batch in raw.owners for idx in batch)
+                self.assertGreater(sum(counts.values()), 0)
+                for idx, (old, new) in enumerate(zip(original, logged)):
+                    old["stats"].pop("verifier_nfe")
+                    self.assertEqual(new["stats"].pop("verifier_nfe"), counts[idx])
+                    self.assertEqual(old, new)
+
+    def test_bon_logs_zero_after_exact_selection(self):
+        from src.qm9 import utils
+        with patch.dict(sys.modules, {"utils": utils}):
+            from src.qm9 import inference
+
+        class Proposals:
+            def generate_batch_with_stats(self, prompts, **kwargs):
+                return [{"output": str(torch.randint(10, ()).item()), "state": None, "stats": {"nfe": 2}}
+                        for _ in prompts]
+
+        class BonTask(Task):
+            reward = staticmethod(lambda example, text: float(text))
+
+        cfg = {"generation": {"batch_size": 2}, "algorithms": {"BoN": {"N": 3}}}
+        torch.manual_seed(11)
+        draws = [torch.randint(10, ()).item() for _ in range(6)]
+        final_rng = torch.get_rng_state()
+        torch.manual_seed(11)
+        # build_row ranks by the QM9 row's reward field.
+        with patch.object(BonTask, "row_info", side_effect=lambda e, text: {"reward": float(text)}):
+            rows = inference.run_bon(BonTask, Proposals(), [{}, {}], cfg, rank=1)
+        self.assertEqual([r["output"] for r in rows], [str(max(draws[:3])), str(max(draws[3:]))])
+        self.assertEqual([r["stats"]["verifier_nfe"] for r in rows], [0, 0])
+        self.assertEqual([r["stats"]["nfe"] for r in rows], [6, 6])
+        self.assertTrue(torch.equal(torch.get_rng_state(), final_rng))
+
+
+class SizeMetricTests(unittest.TestCase):
+    def test_oversized_duplicate_and_invalid_rows_still_consume_prefix_budget(self):
+        from jobs.summarize_tree_backtrack import matched_prefixes, summarize_arm
+
+        def row(canonical, model, verifier):
+            return dict(canonical_smiles=canonical, valid=bool(canonical), pass95=bool(canonical),
+                        stats=dict(nfe=model, verifier_nfe=verifier))
+
+        rows = {"vgr": [row("C" * 10, 1, 1), row("C" * 9, 1, 1), row("C" * 9, 0, 0),
+                        row("", 0, 1), row("C", 0, 1)],
+                "momentum": [row("CC", 2, 2)]}
+        summaries, records = {}, {}
+        for arm, data in rows.items():
+            metrics = dict(algorithm=arm, seed=1, sampling_seconds=1, qed_mean=0.6, total_model_nfe=2,
+                           verifier_evaluations=4 if arm == "vgr" else 2)
+            summaries[arm], records[arm] = summarize_arm(arm, data, metrics)
+        matched_prefixes(rows, summaries, records, rows, "common")
+        result = summaries["vgr"]
+        self.assertEqual(result["u95_le9"], 2)
+        self.assertEqual(result["u95"], 3)
+        self.assertEqual(result["heavy_atom_histogram_valid"], '{"1": 1, "9": 2, "10": 1}')
+        self.assertEqual(result["common_model_u95_le9"], 2)
+        self.assertEqual(result["common_adjusted_outputs"], 3)
+        self.assertEqual(result["common_adjusted_u95_le9"], 1)
+        self.assertEqual(result["common_adjusted_u95"], 2)
 
 
 if __name__ == "__main__":

@@ -23,14 +23,19 @@ mkdir "$run"
 stage "sampler unit tests" "$python" -m unittest discover -s tests -p 'test_*.py' -v
 
 pilot() {
-    local arm=$1
-    shift
+    local arm=$1 algorithm=$2
+    shift 2
     stage "tree pilot $arm" "$python" src/qm9/inference.py --config config-cecs/qm9_inference.yaml \
-        --algorithm Tree-Backtrack --device cuda --seed 1 --count 512 "$@" \
+        --algorithm "$algorithm" --device cuda --seed 1 --count 512 "$@" \
         --output "$run/$arm.jsonl" >"$run/$arm.log" 2>&1
 }
-pilot full
-pilot no_cache --no-tree-cache
-pilot no_exclusion --no-tree-exclusion
-pilot no_backtracking --no-tree-backtracking
-stage "tree pilot comparison" "$python" jobs/summarize_tree_backtrack.py "$run"
+old=(--tree-reveal-policy confidence --tree-backtrack-trigger drawdown)
+pilot old_full Tree-Backtrack "${old[@]}" --tree-backtracking
+pilot old_no_backtracking Tree-Backtrack "${old[@]}" --no-tree-backtracking
+pilot terminal Tree-Backtrack --tree-backtracking
+pilot no_cache Tree-Backtrack --tree-backtracking --no-tree-cache
+pilot no_exclusion Tree-Backtrack --tree-backtracking --no-tree-exclusion
+pilot no_backtracking Tree-Backtrack --no-tree-backtracking
+pilot momentum VGB-Momentum
+pilot base Base
+stage "tree pilot comparison" "$python" jobs/summarize_tree_backtrack.py pilot "$run"

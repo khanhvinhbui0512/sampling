@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 import argparse
+from collections import Counter
 import inspect
 import json
 import math
@@ -322,6 +323,7 @@ def run_bon(task_module, harness, examples, config, rank=0):
         row["stats"].setdefault("backward", 0)
         row["stats"].setdefault("forced", 0)
         row["stats"]["bon_candidates"] = n
+        row["stats"]["verifier_nfe"] = 0  # BoN ranks by exact reward.
         row["stats"]["steps"] = step_totals[example_idx]
         rows.append(row)
     return rows
@@ -424,9 +426,33 @@ def run_smc(task_module, harness, verifier, examples, config, rank=0):
 
 
 def run_tree_backtrack(task_module, harness, verifier, examples, config):
+    from rdkit import Chem
+
     samples = sample_tree_backtrack(harness, task_module, examples, verifier, tree_backtrack_config(config))
-    return [build_row(task_module, example, harness, sample["output"], sample["state"], sample["stats"],
+    rows = [build_row(task_module, example, harness, sample["output"], sample["state"], sample["stats"],
                       qm9_info=sample.get("info")) for example, sample in zip(examples, samples)]
+    for row in rows:
+        row["heavy_atoms"] = Chem.MolFromSmiles(row["canonical_smiles"]).GetNumHeavyAtoms() if row["valid"] else None
+    return rows
+
+
+class _CountingVerifier:
+    """Count only rows that reach the learned verifier, after exact-value shortcuts."""
+
+    def __init__(self, verifier, counts):
+        self.verifier = verifier
+        self.counts = counts
+
+    def __getattr__(self, name):
+        return getattr(self.verifier, name)
+
+    def values(self, examples, states, harness):
+        if hasattr(self.verifier, "values"):
+            scores = self.verifier.values(examples, states, harness)
+        else:
+            scores = [self.verifier.value(e, s, harness) for e, s in zip(examples, states)]
+        self.counts.update(map(id, examples))
+        return scores
 
 
 def run_value_guided(
@@ -442,6 +468,14 @@ def run_value_guided(
     maybe_set_forward_token_filter(task_module, harness, examples, cfg)
     cfg["progress"] = rank == 0
     cfg["progress_desc"] = f"{algorithm} inference"
+    log_verifier = algorithm in {"VGB", "VGB-Momentum", "VGR"}
+    verifier_counts = Counter()
+    if log_verifier and verifier is not None:
+        # QM9 loads a distinct example dict per slot. Also support in-memory
+        # callers that reuse the very same dict for multiple unconditional slots.
+        if len(set(map(id, examples))) != len(examples):
+            examples = [dict(example) for example in examples]
+        verifier = _CountingVerifier(verifier, verifier_counts)
     rows = []
     if algorithm in VGR_ALGORITHMS:
         sampling_fn = sample_vgr
@@ -468,6 +502,8 @@ def run_value_guided(
     for example, sample in zip(examples, samples):
         text = sample["output"]
         stats = dict(sample.get("stats", {}))
+        if log_verifier:
+            stats["verifier_nfe"] = verifier_counts[id(example)]
         rows.append(build_row(task_module, example, harness, text, sample.get("state"), stats))
     return rows
 
@@ -586,7 +622,8 @@ def main(args: argparse.Namespace):
             raise ValueError("SMC options require --algorithm SMC")
         config.setdefault("algorithms", {}).setdefault("SMC", {}).update(
             {key: value for key, value in smc_options.items() if value is not None})
-    tree_options = {key: getattr(args, f"tree_{key}", None) for key in ("cache", "exclusion", "backtracking")}
+    tree_options = {key: getattr(args, f"tree_{key}", None)
+                    for key in ("cache", "exclusion", "backtracking", "reveal_policy", "backtrack_trigger")}
     if any(value is not None for value in tree_options.values()):
         if args.algorithm != "Tree-Backtrack":
             raise ValueError("Tree search options require --algorithm Tree-Backtrack")
@@ -695,17 +732,27 @@ def main(args: argparse.Namespace):
         metrics["sampling_seconds"] = max(item["sampling_seconds"] for item in work)
         metrics["verifier_evaluations"] = sum(item["verifier_evaluations"] for item in work)
         metrics["total_model_nfe"] = sum(float(row.get("stats", {}).get("nfe", 0)) for row in rows)
+        if args.algorithm in {"VGB", "VGB-Momentum", "VGR", "BoN", "Tree-Backtrack"}:
+            metrics["verifier_nfe"] = sum(row["stats"]["verifier_nfe"] for row in rows)
+            if metrics["verifier_nfe"] != metrics["verifier_evaluations"]:
+                message = f"{args.algorithm} row costs disagree with the verifier's evaluation counter"
+                if args.algorithm == "Tree-Backtrack":
+                    raise RuntimeError(message)
+                # Baseline logging is diagnostic only; never fail a finished run over it.
+                metrics["verifier_nfe_mismatch"] = True
+                logger.warning(message)
         if args.algorithm == "SMC":
             metrics["sampler_config"] = smc_config(config)
             metrics["smc_resampling_events"] = sum(row["stats"]["smc_resampling_events"] for row in rows)
             metrics["cost_scope"] = "Model NFE with verifier rows reported separately; shared populations charged in full before their first output"
         elif args.algorithm == "Tree-Backtrack":
             metrics["sampler_config"] = tree_backtrack_config(config)
-            for key in ("verifier_nfe", "model_cache_hits", "verifier_cache_hits", "cache_hits",
+            metrics["u95_le9"] = len({row["canonical_smiles"] for row in rows
+                                      if row["pass95"] and row["heavy_atoms"] <= 9})
+            metrics["heavy_atom_histogram_valid"] = dict(Counter(row["heavy_atoms"] for row in rows if row["valid"]))
+            for key in ("model_cache_hits", "verifier_cache_hits", "cache_hits",
                         "scorer_evaluations", "canonical_duplicates", "excluded_tokens", "backward", "partial_backtracks"):
                 metrics[key] = sum(row["stats"][key] for row in rows)
-            if metrics["verifier_nfe"] != metrics["verifier_evaluations"]:
-                raise RuntimeError("Tree-Backtrack row costs disagree with the verifier's evaluation counter")
         elif args.algorithm in DIFFUSION_BASELINES:
             metrics["sampler_config"] = diffusion_baseline_config(config, args.algorithm)
         elif args.algorithm == "BoN-MMR":
@@ -742,6 +789,8 @@ if __name__ == "__main__":
     parser.add_argument("--smc-terminal-resample", action=argparse.BooleanOptionalAction, default=None)
     for key in ("cache", "exclusion", "backtracking"):
         parser.add_argument(f"--tree-{key}", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--tree-reveal-policy", choices=["prefix", "confidence"])
+    parser.add_argument("--tree-backtrack-trigger", choices=["terminal", "drawdown"])
     parser.add_argument("--mmr-lambda", type=float, default=None)
     parser.add_argument("--archive-size", type=int, default=None, help="Fingerprint archive capacity; 0 keeps all. Canonical memory is unbounded.")
     parser.add_argument("--two-temperatures-mode", choices=["tlc", "tct"], default=None)

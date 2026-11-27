@@ -144,7 +144,8 @@ def tree_backtrack_config(config):
         "temperature": dict_section(config, "generation").get("temperature", 1.0),
         "shortlist": 4, "max_steps_multiplier": 3, "backtrack_window": 4,
         "max_backtracks": 2, "drop_ratio": 0.5,
-        "cache": True, "exclusion": True, "backtracking": True,
+        "cache": True, "exclusion": True, "backtracking": False,
+        "reveal_policy": "prefix", "backtrack_trigger": "terminal",
     }
     section = _algorithms_config(config).get("Tree-Backtrack", {})
     if not isinstance(section, dict):
@@ -153,6 +154,10 @@ def tree_backtrack_config(config):
     if unknown:
         raise ValueError(f"Unknown algorithms.Tree-Backtrack keys: {sorted(unknown)}")
     cfg.update(section)
+    if cfg["reveal_policy"] not in ("prefix", "confidence"):
+        raise ValueError("Tree-Backtrack.reveal_policy must be prefix or confidence")
+    if cfg["backtrack_trigger"] not in ("terminal", "drawdown"):
+        raise ValueError("Tree-Backtrack.backtrack_trigger must be terminal or drawdown")
     for key in ("shortlist", "max_steps_multiplier", "backtrack_window", "max_backtracks"):
         if type(cfg[key]) is not int or cfg[key] < 1:
             raise ValueError(f"Tree-Backtrack.{key} must be a positive integer")
