@@ -99,20 +99,21 @@ class Cost:
 
 
 class PathOracle:
-    """One cache per board, policy and start. The final grade bypasses it."""
+    """Grade the editable tokens plus their fixed tail. Cache search calls only."""
 
     # Preserve exact completion probabilities until the sampler computes log weights.
     VERIFIER_VALUE_FLOOR = 0.0
 
-    def __init__(self, maze, cost):
+    def __init__(self, maze, cost, fixed_tail=()):
         self.maze = maze
         self.cost = cost
+        self.fixed_tail = tuple(fixed_tail)
         self.completion = CompletionValue(maze)
         self.cache = {}
         self.requests = 0
 
     def query(self, state):
-        key = tuple(state)
+        key = tuple(state) + self.fixed_tail
         if key not in self.cache:
             partial = MASK in key
             self.cost.charge("value" if partial else "reward")
@@ -128,18 +129,21 @@ class PathOracle:
 
 
 class Proposal:
+    """Condition on the full board and path, returning logits for editable slots."""
+
     mask_id = MASK
 
-    def __init__(self, model, maze, cost):
+    def __init__(self, model, maze, cost, fixed_tail=()):
         self.model = model
+        self.fixed_tail = tuple(fixed_tail)
         self.device = next(model.parameters()).device
         self.board = torch.tensor([maze.features()], device=self.device)
         self.cost = cost
 
     def logits(self, state):
         self.cost.charge("model")
-        tokens = torch.tensor([state], device=self.device)
-        return self.model(self.board, tokens).cpu()
+        tokens = torch.tensor([tuple(state) + self.fixed_tail], device=self.device)
+        return self.model(self.board, tokens)[:, :len(state)].cpu()
 
     decode_state = staticmethod(decode)
 
@@ -156,6 +160,19 @@ def any_position(state, oracle, proposal, shortlist):
     return choice["state"], choice["pos"][0]
 
 
+def feasible_extensions(state, frontier, oracle, proposal):
+    """Return (log proposal + log completion value, token) for feasible children."""
+    logits = proposal.logits(state)[0, frontier].log_softmax(-1).tolist()
+    candidates = []
+    for token, logp in enumerate(logits):
+        child = state.copy()
+        child[frontier] = token
+        value = oracle.query(child)
+        if value > 0:
+            candidates.append((logp + math.log(value), token))
+    return candidates
+
+
 def left_to_right(state, oracle, proposal):
     """Only pop the rightmost token or reveal the first mask of a viable prefix."""
     frontier = state.index(MASK) if MASK in state else len(state)
@@ -166,15 +183,7 @@ def left_to_right(state, oracle, proposal):
         parent[frontier - 1] = MASK
         return parent, frontier - 1
 
-    logits = proposal.logits(state)[0, frontier].log_softmax(-1).tolist()
-    candidates = []
-    for token, logp in enumerate(logits):
-        child = state.copy()
-        child[frontier] = token
-        value = oracle.query(child)
-        if value > 0:
-            candidates.append((logp + math.log(value), token))
-    _, token = max(candidates)
+    _, token = max(feasible_extensions(state, frontier, oracle, proposal))
     child = state.copy()
     child[frontier] = token
     return child, frontier

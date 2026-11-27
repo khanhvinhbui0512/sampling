@@ -1,0 +1,123 @@
+\documentclass[10pt,letterpaper]{article}
+\usepackage[margin=0.8in]{geometry}
+\usepackage{booktabs,graphicx}
+\input{jobs.tex}
+\newcommand{\U}{$U_{95}$}
+\newcommand{\Unine}{$U_{95}^{\leq 9}$}
+\newcommand{\metricstable}[1]{%
+  \begingroup\small\setlength{\tabcolsep}{2.5pt}
+  \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrrrrrr@{}}
+    \toprule
+    & \multicolumn{4}{c}{Full-run quality}
+    & \multicolumn{2}{c}{NFE/output}
+    & \multicolumn{2}{c}{Diversity}
+    & \multicolumn{2}{c}{\U{} at budget} \\
+    \cmidrule(lr){2-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}\cmidrule(l){10-11}
+    Method & \U & Pass95 (\%) & Valid (\%) & QED & Model & Verifier
+    & \Unine & Scaffolds & 214,000 & 1,000,000 \\
+    \midrule
+    \input{#1}
+  \end{tabular*}\endgroup}
+\setlength{\textfloatsep}{10pt plus 2pt minus 2pt}
+\begin{document}
+\begin{center}
+  {\LARGE Inference Time Scaling\par}
+  \vspace{3pt}
+  {\large Weekly report addendum\enspace$\cdot$\enspace 27 November 2026\par}
+\end{center}
+\section{QM9 on the CECS checkpoint}
+Each method returned 6,695 QM9 validation outputs in dataset order at seed~0
+using the \texttt{config-cecs} assets. Pass95 requires a valid molecule with
+QED at least 0.5614854131280362. \U{} counts distinct passing canonical
+SMILES. \Unine{} counts those with at most nine RDKit heavy atoms, the QM9
+size limit. The scaffold count uses distinct nonempty Bemis--Murcko scaffolds
+among passing molecules. Pass95 and validity use all outputs as their
+denominator. Mean QED uses valid outputs.
+
+\begin{table}[ht]
+  \centering\metricstable{qm9-table.tex}
+  \caption{CECS results ordered by \U{}. ReMDM and Two-Temperatures use
+  $N=16$ from job~\njob. The other methods come from job~\fulljob.
+  A dash indicates incomplete verifier logging or a budget above the run total.}
+  \label{tab:qm9}
+\end{table}
+
+\input{qm9-results.tex}
+Each budget admits the longest output prefix whose cumulative logged model
+NFE fits. Failed and repeated outputs consume their recorded cost.
+The verifier column reports learned verifier evaluations per output.
+
+\begin{figure}[ht]
+  \centering\includegraphics[width=0.94\linewidth]{u95-cost.pdf}
+  \caption{Distinct Pass95 molecules discovered as model evaluations accumulate
+  (log scale). Each curve ends at its measured total. Vertical lines mark the
+  two budgets in Table~\ref{tab:qm9}.}
+  \label{fig:cost}
+\end{figure}
+
+\clearpage
+\subsection{Sequential Monte Carlo}
+Sequential Monte Carlo (SMC) propagates particles through 32 masked diffusion
+steps. The verifier scores partially masked states, and the binary QED reward
+scores completed states. Each update multiplies a particle's weight by the
+ratio of the new potential to the previous one, flooring potentials at
+$10^{-6}$. Systematic resampling occurs when the effective sample size falls
+below half the current population size.
+
+SMC-one (\texttt{weighted\_one}) draws one terminal particle according to its
+weight from an independent population of 16 per output. SMC-all
+(\texttt{population}) returns every terminal particle in slot order, with
+seven in the final population. Both runs disable forced terminal resampling.
+Model NFE charges every evaluated particle, including discarded particles.
+SMC-all charges the shared cost at the first output of each population.
+\input{smc-results.tex}
+
+\subsection{Tree-Backtrack}
+\paragraph{Version 1.}
+\input{tree-v1.tex}
+The original tree revealed whichever masked position had the most confident
+token. This can fix an atom before the end-of-sequence position is resolved.
+Restricting each expansion to the top tokens and reweighting them by verifier
+score can further suppress end-of-sequence and padding tokens. These choices
+can shift the size distribution toward larger molecules. Both arms used the
+same reveal rule, so the evidence for this mechanism is observational.
+
+\paragraph{Version 2.}
+The revised tree reveals positions from left to right, preserves the model
+probabilities of available end-of-sequence and padding tokens, and closes
+the suffix at end-of-sequence. A seed-1 pilot selects terminal repair or
+forward-only search for the seed-0 comparison.
+\input{tree-v2.tex}
+
+\begin{figure}[ht]
+  \centering\includegraphics[width=0.86\linewidth]{heavy-atoms.pdf}
+  \caption{Heavy atoms per passing output. Each method's histogram sums to
+  100\%, including repeat outputs. The dashed vertical line separates molecules
+  within the nine-heavy-atom limit from larger ones. Tree v1 uses the repair arm.}
+  \label{fig:size}
+\end{figure}
+
+\clearpage
+\subsection{Future plan status}
+\paragraph{Maze v1.}
+Both policies solved all 16 held-out $4\times4$ mazes from both starts.
+Left-to-right search took shorter paths and used fewer model and verifier
+calls. The protocol favored this control. The reward gave full credit for
+any first arrival, demonstrations included detours, and the control greedily
+chose feasible extensions while the any-position policy sampled among them.
+\IfFileExists{./maze.tex}{\input{./maze.tex}}{}
+
+\paragraph{LLaDA pilot.}
+The pilot covers code generation and executable grading on four HumanEval
+tasks. Its scope is pipeline validation. Comparing decoder quality requires
+a larger held-out evaluation.
+\IfFileExists{./text.tex}{\input{./text.tex}}{}
+
+\appendix
+\section{Single-candidate baselines}
+\begin{table}[ht]
+  \centering\metricstable{n1-table.tex}
+  \caption{Original $N=1$ runs from job~\fulljob, evaluated on the same slots
+  and with the same definitions as Table~\ref{tab:qm9}.}
+\end{table}
+\end{document}
