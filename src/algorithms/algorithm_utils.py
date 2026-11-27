@@ -134,10 +134,10 @@ def decoded_terminal_value(task, harness, example, state):
     return float(reward)
 
 
-def clamp_value(value):
+def clamp_value(value, floor=1e-8):
     if value is None:
         return 1.0
-    return max(float(value), 1e-8)
+    return max(float(value), floor)
 
 
 def clamp_state_value(task, value):
@@ -222,8 +222,9 @@ def values_for_states(task, harness, verifier, examples, states, config=None):
             scored = verifier.values(need_examples, need_states, harness)
         else:
             scored = [verifier.value(example, state, harness) for example, state in zip(need_examples, need_states)]
+        floor = getattr(verifier, "VERIFIER_VALUE_FLOOR", 1e-8)
         for idx, value in zip(need_indices, scored):
-            values[idx] = clamp_value(value)
+            values[idx] = clamp_value(value, floor)
     return values
 
 
