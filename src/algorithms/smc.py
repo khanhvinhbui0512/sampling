@@ -2,7 +2,7 @@
 
 The base proposal is unchanged; incremental weights are G(new)/G(old).
 ESS triggers resampling within populations of identical task contexts.
-Returned terminal particles measure coverage, not exact reward-target draws.
+Terminal particles can be returned together or drawn by weight, one per population.
 Shared population work is charged before its first output, so a completed
 output-prefix comparison cannot receive particles before paying for them.
 """
@@ -34,12 +34,14 @@ def _populations(task, harness, examples, config):
     if not callable(context_key):
         raise ValueError("SMC needs task.smc_context_key to declare identical reward contexts")
     states, prompts = initial_states_and_prompts(task, harness, examples)
+    size = config["num_particles"]
+    if config.get("output_mode") == "weighted_one":
+        return states, [[index] * size for index in range(len(examples))]
     grouped = {}
     for index, (example, state, prompt) in enumerate(zip(examples, states, prompts)):
         key = (context_key(example, harness), prompt, tuple(state))
         grouped.setdefault(key, []).append(index)
     populations = []
-    size = config["num_particles"]
     for indices in grouped.values():
         populations.extend(indices[start : start + size] for start in range(0, len(indices), size))
     return states, populations
@@ -177,15 +179,22 @@ def _sample_batch(harness, task, verifier, examples, initial, populations, confi
     final_states = state.cpu().tolist()
     final_ancestry = ancestry.cpu().tolist()
     for group, (population, block, total) in enumerate(zip(populations, slices, totals)):
-        for offset, original_index in enumerate(population):
+        offsets = range(len(population))
+        output_law = "unweighted terminal population; no exact target-law claim"
+        if config.get("output_mode") == "weighted_one":
+            weights = torch.softmax(log_weights[block], dim=0)
+            offsets = [torch.multinomial(weights, 1).item()]
+            output_law = "one draw proportional to final particle weights"
+        for emitted, offset in enumerate(offsets):
+            original_index = population[offset]
             index = block.start + offset
             tokens = final_states[index]
             unfinished = harness.mask_id in tokens
             stats = {
-                "nfe": total["nfe"] if offset == 0 else 0,
-                "verifier_nfe": total["verifier_nfe"] if offset == 0 else 0,
-                "scorer_evaluations": total["scorer_evaluations"] if offset == 0 else 0,
-                "forward": total["nfe"] if offset == 0 else 0,
+                "nfe": total["nfe"] if emitted == 0 else 0,
+                "verifier_nfe": total["verifier_nfe"] if emitted == 0 else 0,
+                "scorer_evaluations": total["scorer_evaluations"] if emitted == 0 else 0,
+                "forward": total["nfe"] if emitted == 0 else 0,
                 "backward": 0,
                 "forced": 0,
                 "steps": total["steps"],
@@ -193,12 +202,12 @@ def _sample_batch(harness, task, verifier, examples, initial, populations, confi
                 "smc_group": group_ids[group],
                 "smc_particles": len(population),
                 "smc_ancestor": final_ancestry[index] - block.start,
-                "smc_resampling_events": total["smc_resampling_events"] if offset == 0 else 0,
+                "smc_resampling_events": total["smc_resampling_events"] if emitted == 0 else 0,
                 "smc_log_weight": float(log_weights[index]),
                 "smc_cost_scope": "shared population work charged before first output",
-                "smc_output_law": "unweighted terminal population; no exact target-law claim",
+                "smc_output_law": output_law,
             }
-            if offset == 0:
+            if emitted == 0:
                 stats["smc_ess_trace"] = traces[group]
             outputs.append(
                 (

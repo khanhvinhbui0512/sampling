@@ -126,6 +126,37 @@ class SMCTests(unittest.TestCase):
         self.assertEqual([rows[index]["stats"]["smc_particles"] for index in (0, 8)], [8, 2])
         self.assertEqual(sum(row["stats"]["nfe"] > 0 for row in rows), 2)
 
+    def test_weighted_one_charges_a_whole_population_to_each_example(self):
+        harness, verifier = Harness(), Verifier()
+        examples = [{"state": [token, 0]} for token in (1, 2, 1)]
+
+        def half_a_half_b(probs):
+            tokens = probs.argmax(-1)
+            tokens[:, -1] = 1 + (torch.arange(len(tokens)) % 16 >= 8).long()
+            return tokens
+
+        def choose_last(weights, count):
+            self.assertEqual(count, 1)
+            # Eight A particles have reward 1 and eight B particles have reward 4.
+            torch.testing.assert_close(weights, weights.new_tensor([1/40]*8 + [4/40]*8))
+            return torch.tensor([len(weights) - 1])
+
+        with patch("src.algorithms.smc.torch.multinomial", side_effect=choose_last) as draw:
+            with patch("src.algorithms.smc._draw", side_effect=half_a_half_b):
+                rows = sample_smc(harness, Task, examples, verifier,
+                                  settings(steps=1, num_particles=16, batch_size=32,
+                                           output_mode="weighted_one"))
+        self.assertEqual(draw.call_count, len(examples))
+        self.assertEqual([row["state"][0] for row in rows], [1, 2, 1])
+        self.assertTrue(all(row["state"][-1] == 2 for row in rows))
+        self.assertEqual([row["stats"]["smc_group"] for row in rows], [0, 1, 2])
+        for row in rows:
+            self.assertEqual(row["stats"]["smc_particles"], 16)
+            self.assertEqual(row["stats"]["nfe"], 16)
+            self.assertEqual(row["stats"]["verifier_nfe"], 16)
+        self.assertEqual(harness.rows, 48)
+        self.assertEqual(verifier.rows, 48)
+
     def test_different_lengths_keep_unique_group_ids(self):
         examples = [{"state": [0]}, {"state": [0, 0]}, {"state": [1]}]
         rows = sample_smc(Harness(), Task, examples, Verifier(), settings())
@@ -175,6 +206,7 @@ class SMCTests(unittest.TestCase):
             {"value_floor": 0},
             {"temperature": math.nan},
             {"resampling": "bad"},
+            {"output_mode": "bad"},
             {"terminal_resample": "false"},
             {"batch_size": 2},
             {"N": 16},

@@ -563,6 +563,7 @@ def main(args: argparse.Namespace):
         if args.remdm_schedule is not None:
             section["schedule"] = args.remdm_schedule
     smc_options = {"num_particles": getattr(args, "particles", None),
+                   "output_mode": getattr(args, "smc_output_mode", None),
                    "ess_threshold": getattr(args, "smc_ess_threshold", None),
                    "resampling": getattr(args, "smc_resampling", None),
                    "terminal_resample": getattr(args, "smc_terminal_resample", None)}
@@ -701,6 +702,8 @@ if __name__ == "__main__":
     parser.add_argument("--token-temperature", type=float, default=None)
     parser.add_argument("--position-temperature", type=float, default=None)
     parser.add_argument("--particles", type=int, default=None, help="SMC population size; last group may be smaller.")
+    parser.add_argument("--smc-output-mode", choices=["population", "weighted_one"],
+                        help="Return all terminal particles or one weighted draw per independent population.")
     parser.add_argument("--smc-ess-threshold", type=float, default=None)
     parser.add_argument("--smc-resampling", choices=["systematic", "multinomial"], default=None)
     parser.add_argument("--smc-terminal-resample", action=argparse.BooleanOptionalAction, default=None)

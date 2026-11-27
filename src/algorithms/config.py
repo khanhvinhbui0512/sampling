@@ -137,7 +137,8 @@ def smc_config(config):
     common = {"steps": generation.get("steps", 32),
               "batch_size": generation.get("batch_size", 256), "num_particles": 8,
               "ess_threshold": 0.5, "resampling": "systematic", "value_floor": 1e-6,
-              "temperature": generation.get("temperature", 1.0), "terminal_resample": False}
+              "temperature": generation.get("temperature", 1.0), "terminal_resample": False,
+              "output_mode": "population"}
     section = _algorithms_config(config).get("SMC", {})
     if not isinstance(section, dict):
         raise TypeError("algorithms.SMC must be a mapping")
@@ -164,6 +165,8 @@ def smc_config(config):
         raise ValueError("SMC.resampling must be systematic or multinomial")
     if not isinstance(common["terminal_resample"], bool):
         raise ValueError("SMC.terminal_resample must be boolean")
+    if common["output_mode"] not in ("population", "weighted_one"):
+        raise ValueError("SMC.output_mode must be population or weighted_one")
     return common
 
 

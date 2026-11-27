@@ -1,0 +1,41 @@
+% Include from the report directory. The parent document uses booktabs and graphicx.
+\subsection{Sequential Monte Carlo on QM9}
+
+We use sequential Monte Carlo (SMC) to allocate model calls across 16
+particles during the 32-step MDLM sampler. The verifier scores partially
+masked states, and completed states receive the binary QED reward. Each
+update weights a particle by the ratio of its new potential to its previous
+potential, with a floor of $10^{-6}$. When the effective sample size falls
+below eight in a full population, systematic resampling copies particles
+in proportion to their weights.
+
+We compare two ways to return 6,695 outputs at seed 0. At the higher
+budget, each example receives its own population and contributes one draw
+from the final particle weights. At the lower budget, examples share a
+population and every terminal particle contributes an output. These rules
+allow up to 512 and 32 model evaluations per output, respectively.
+Pass95 requires a valid molecule with QED at least 0.5614854131280362.
+We count distinct molecules by canonical SMILES.
+
+\IfFileExists{smc-results.tex}{%
+  \paragraph{Results.} \input{smc-results}
+  \begin{table}[htbp]
+    \centering\small\input{table1}
+    \caption{Full-run QM9 comparison, ordered by distinct Pass95 molecules.
+    Model NFE per output is rounded to the nearest integer.}
+  \end{table}
+  \begin{figure}[htbp]
+    \centering\includegraphics[width=\linewidth]{figure1.pdf}
+    \caption{Quality and model cost across 6,695 outputs per setting. Bars
+    show distinct Pass95 molecules, Pass95 rate and model NFE per output.
+    Dots mark the valid rate.}
+  \end{figure}
+}{\paragraph{Run status.} The CECS benchmark is pending. The two budgets
+above describe the sampling protocol.}
+
+\paragraph{Cost qualification.}
+Model NFE charges each evaluated particle, including particles later
+discarded. A shared population is charged in full at its first output.
+Verifier evaluations are counted separately. Historical Base and BoN
+use scheduled steps for model NFE. The five earlier runs omit their
+seed, and sampling times across CECS and Modal depend on the hardware.

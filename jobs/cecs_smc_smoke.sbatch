@@ -1,6 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=smc_vinh_smoke
 #SBATCH --qos=student
+#SBATCH --partition=rtx5090
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=24G
@@ -15,4 +16,5 @@ export PYTHONPATH="$repo${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONDONTWRITEBYTECODE=1
 export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-4}"
 export MKL_NUM_THREADS="$OMP_NUM_THREADS"
-"$python" jobs/run_cecs_smoke.py
+source jobs/_timing.sh
+stage smoke "$python" jobs/run_cecs_smoke.py
