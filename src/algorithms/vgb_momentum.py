@@ -42,6 +42,21 @@ def _stats():
     return stats
 
 
+def _reject_leaf(task, harness, examples, states, directions, state_values, finished, stats, idx, config, max_steps):
+    budget = budget_value(max_steps, idx) if max_steps is not None else None
+    if budget is None or stats[idx]["nfe"] < budget:
+        parent, moved = leaf_backtrack(task, harness, examples[idx], states[idx], harness.mask_id, config)
+        if moved:
+            states[idx] = parent
+            state_values[idx] = None
+            directions[idx] = "up"
+            stats[idx]["nfe"] += 1
+            stats[idx]["leaf_backtrack"] += 1
+            return
+    finished[idx] = True
+    state_values[idx] = 0.0
+
+
 def _handle_leaf_states(
     task,
     harness,
@@ -55,6 +70,8 @@ def _handle_leaf_states(
     config,
     max_steps,
     stop_on_eos,
+    inspect_leaf,
+    trajectories,
 ):
     nonleaf = []
     for idx in active:
@@ -64,27 +81,15 @@ def _handle_leaf_states(
             continue
 
         note_terminal(stats[idx], harness, state, stop_on_eos)
-        if is_leaf_accept(task, harness, examples[idx], state, config):
+        eligible = inspect_leaf is None or inspect_leaf(
+            examples[idx], state, trajectories[idx][-1] if trajectories[idx] else None
+        )
+        if eligible and is_leaf_accept(task, harness, examples[idx], state, config):
             finished[idx] = True
             state_values[idx] = 1.0
             stats[idx]["accepted"] = True
             continue
-        budget = budget_value(max_steps, idx) if max_steps is not None else None
-        if budget is not None and float(stats[idx].get("nfe", 0.0)) >= float(budget):
-            finished[idx] = True
-            state_values[idx] = 0.0
-            continue
-
-        parent, moved = leaf_backtrack(task, harness, examples[idx], state, harness.mask_id, config)
-        if moved:
-            states[idx] = parent
-            state_values[idx] = None
-            directions[idx] = "up"
-            stats[idx]["nfe"] += 1
-            stats[idx]["leaf_backtrack"] = stats[idx].get("leaf_backtrack", 0) + 1
-            continue
-        finished[idx] = True
-        state_values[idx] = 0.0
+        _reject_leaf(task, harness, examples, states, directions, state_values, finished, stats, idx, config, max_steps)
     return nonleaf
 
 
@@ -130,10 +135,11 @@ def _force_complete_unfinished(
     return states
 
 
-def sample_vgb_momentum(harness, task, examples, verifier=None, config=None):
+def sample_vgb_momentum(harness, task, examples, verifier=None, config=None, *, inspect_leaf=None):
     config = dict(config or {})
     if config.get("terminal_keep_best"):
-        return sample_state_value_mdm(harness, task, examples, verifier=verifier, config=config, momentum=True)
+        return sample_state_value_mdm(harness, task, examples, verifier=verifier, config=config,
+                                      momentum=True, inspect_leaf=inspect_leaf)
 
     states, prompts = initial_states_and_prompts(task, harness, examples, config)
     directions = ["down" for _ in examples]
@@ -148,6 +154,10 @@ def sample_vgb_momentum(harness, task, examples, verifier=None, config=None):
     def handle_terminal(idx, count_rejection=False):
         state = states[idx]
         note_terminal(stats[idx], harness, state, stop_on_eos)
+        if inspect_leaf is not None and not inspect_leaf(examples[idx], state, trajectories[idx][-1]):
+            stats[idx]["eos_rejected"] += 1
+            _reject_leaf(task, harness, examples, states, directions, state_values, finished, stats, idx, config, max_steps)
+            return False
         if is_leaf_accept(task, harness, examples[idx], state, config):
             finished[idx] = True
             state_values[idx] = 1.0
@@ -185,6 +195,8 @@ def sample_vgb_momentum(harness, task, examples, verifier=None, config=None):
             config,
             max_steps,
             stop_on_eos,
+            inspect_leaf,
+            trajectories,
         )
         if not active:
             continue

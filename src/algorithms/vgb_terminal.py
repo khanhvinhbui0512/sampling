@@ -184,7 +184,7 @@ def _force_complete_unfinished_state_value(task, harness, verifier, examples, pr
     return states
 
 
-def sample_state_value_mdm(harness, task, examples, verifier=None, config=None, momentum=False):
+def sample_state_value_mdm(harness, task, examples, verifier=None, config=None, momentum=False, *, inspect_leaf=None):
     config = dict(config or {})
     states, prompts = initial_states_and_prompts(task, harness, examples, config)
     directions = ["down" for _ in examples]
@@ -197,6 +197,12 @@ def sample_state_value_mdm(harness, task, examples, verifier=None, config=None, 
     stats = [state_value_stats() for _ in examples]
     stop_on_eos = terminal_on_eos(config)
     max_steps = budgeted_max_steps(config, task, examples, states, harness)
+
+    def eligible_leaf(idx):
+        if inspect_leaf is None:
+            return True
+        parent = trajectories[idx][-1] if trajectories[idx] else None
+        return inspect_leaf(examples[idx], states[idx], parent)
 
     while True:
         active = [idx for idx in range(len(states)) if not finished[idx]]
@@ -212,10 +218,11 @@ def sample_state_value_mdm(harness, task, examples, verifier=None, config=None, 
                 note_terminal(stats[idx], harness, state, stop_on_eos)
                 stats[idx]["terminal_checks"] += 1
                 value = score_terminal_state(task, harness, examples[idx], state, config)
-                if value >= best_terminal_values[idx]:
+                eligible = eligible_leaf(idx)
+                if eligible and value >= best_terminal_values[idx]:
                     best_terminal_values[idx] = float(value)
                     best_terminal_states[idx] = list(state)
-                if is_leaf_accept(task, harness, examples[idx], state, config):
+                if eligible and is_leaf_accept(task, harness, examples[idx], state, config):
                     finished[idx] = True
                     state_values[idx] = float(value)
                     stats[idx]["accepted"] = True
@@ -308,10 +315,11 @@ def sample_state_value_mdm(harness, task, examples, verifier=None, config=None, 
             note_terminal(stats[idx], harness, state, stop_on_eos)
             stats[idx]["terminal_checks"] += 1
             value = score_terminal_state(task, harness, examples[idx], state, config)
-            if value >= best_terminal_values[idx]:
+            eligible = eligible_leaf(idx)
+            if eligible and value >= best_terminal_values[idx]:
                 best_terminal_values[idx] = float(value)
                 best_terminal_states[idx] = list(state)
-            if is_leaf_accept(task, harness, examples[idx], state, config):
+            if eligible and is_leaf_accept(task, harness, examples[idx], state, config):
                 finished[idx] = True
                 stats[idx]["accepted"] = True
                 stats[idx]["terminal_accepts"] += 1

@@ -470,6 +470,202 @@ class VerifierLoggingTests(unittest.TestCase):
         self.assertTrue(torch.equal(torch.get_rng_state(), final_rng))
 
 
+class VGBTreeTests(unittest.TestCase):
+    class Chemistry(Task):
+        @staticmethod
+        def row_info(example, text):
+            valid = bool(text) and not example.get("invalid", False)
+            passed = valid and not example.get("nonpass", False)
+            return dict(valid=valid, pass95=passed, canonical_smiles="CCO" if valid else "",
+                        reward=float(passed), qed=0.8 if passed else 0.1)
+
+        @staticmethod
+        def terminal_accept(example, text):
+            return VGBTreeTests.Chemistry.row_info(example, text)["valid"]
+
+        # Give terminal proposals positive mass so invalid leaves actually reach
+        # the exact screen. Native QM9 can also use the learned candidate option.
+        reward = staticmethod(lambda example, text: 1.0)
+
+    def test_disabled_replays_batched_momentum_including_rng_and_trajectory(self):
+        from src.algorithms.config import value_guidance_config
+        from src.algorithms.vgb_momentum import sample_vgb_momentum
+        from src.algorithms.vgb_tree import TREE_COUNTERS, sample_vgb_tree
+
+        config = {"algorithms": {
+            "value_guidance": {"K": 3, "L_f": 2, "max_steps_multiplier": 3,
+                               "momentum": {"chi": 0.6}, "stop_on_eos": False,
+                               "terminal": {"candidate_value": "learned", "force_complete": False}},
+            "VGB-Tree": {"memory": False, "exclusion": False}}}
+        examples = [{"initial_state": [0, 0, 0], "invalid": i % 2 == 0} for i in range(4)]
+
+        def run(name, fn):
+            random.seed(41)
+            torch.manual_seed(41)
+            h, v = Harness(), Verifier()
+            result = fn(h, self.Chemistry, examples, v, value_guidance_config(config, name))
+            return result, h.calls, v.batches, torch.get_rng_state(), random.getstate()
+
+        original, model, verifier, torch_rng, python_rng = run("VGB-Momentum", sample_vgb_momentum)
+        tree, calls, batches, final_torch, final_python = run("VGB-Tree", sample_vgb_tree)
+        self.assertEqual((calls, batches, final_python), (model, verifier, python_rng))
+        self.assertTrue(torch.equal(torch_rng, final_torch))
+        self.assertEqual(sum(s["stats"]["verifier_nfe"] for s in tree), sum(map(len, batches)))
+        for s in tree:
+            self.assertEqual(s["stats"]["cache_hits"], 0)
+            for key in (*TREE_COUNTERS, "verifier_nfe"):
+                del s["stats"][key]
+        self.assertEqual(original, tree)
+
+    def test_duplicate_retries_cost_hits_and_cap(self):
+        from src.algorithms.vgb_tree import sample_vgb_tree
+
+        for exclude in (True, False):
+            with self.subTest(exclusion=exclude):
+                h, v = Harness((-math.inf, 0.0)), Verifier()
+                cfg = dict(L_b=0, max_steps=3, stop_on_eos=False, exclusion=exclude)
+                first, second = sample_vgb_tree(h, self.Chemistry, [{"initial_state": [0]}] * 2, v, cfg)
+                self.assertEqual(first["output"], "A")
+                self.assertEqual((first["stats"]["nfe"], first["stats"]["verifier_nfe"]), (1, 1))
+                stats = second["stats"]
+                self.assertEqual(h.calls, [(0,)])
+                self.assertEqual(v.batches, [[(0,)]])
+                self.assertEqual(stats["denoiser_evaluations"], 0)
+                self.assertEqual(stats["verifier_nfe"], 0)
+                self.assertGreater(stats["verifier_cache_hits"], 0)
+                self.assertEqual(stats["cache_hits"], stats["model_cache_hits"] + stats["verifier_cache_hits"])
+                if exclude:
+                    self.assertEqual((second["output"], second["state"]), ("", None))
+                    self.assertEqual((stats["duplicates_avoided"], stats["leaf_backtrack"], stats["nfe"]), (2, 1, 1))
+                    self.assertEqual(stats["model_cache_hits"], 3)
+                    self.assertEqual(stats["empty_slots"], 1)
+                else:
+                    self.assertEqual(second["output"], "A")
+                    self.assertEqual((stats["duplicates_avoided"], stats["nfe"], stats["empty_slots"]), (0, 0, 0))
+
+    def test_cache_only_preserves_serial_momentum_proposals_and_budget(self):
+        from src.algorithms.vgb_momentum import sample_vgb_momentum
+        from src.algorithms.vgb_tree import sample_vgb_tree
+
+        examples = [{"initial_state": [0, 0], "invalid": True}] * 4
+        cfg = dict(memory=True, exclusion=False, novelty=False, max_steps=6,
+                   terminal_force_complete=False, terminal_candidate_value="learned")
+        torch.manual_seed(12)
+        h, v = Harness(), Verifier()
+        baseline = [sample_vgb_momentum(h, self.Chemistry, [e], v, cfg)[0] for e in examples]
+        rng = torch.get_rng_state()
+        torch.manual_seed(12)
+        cached = sample_vgb_tree(Harness(), self.Chemistry, examples, Verifier(), cfg)
+        self.assertTrue(torch.equal(rng, torch.get_rng_state()))
+        self.assertGreater(sum(s["stats"]["model_cache_hits"] for s in cached), 0)
+        for old, new in zip(baseline, cached):
+            self.assertEqual((old["trajectory"], old["state"], old["output"]),
+                             (new["trajectory"], new["state"], new["output"]))
+            for key, value in old["stats"].items():
+                expected = value - new["stats"]["model_cache_hits"] if key == "nfe" else value
+                self.assertEqual(new["stats"][key], expected)
+
+    def test_aliases_invalids_and_valid_nonpasses_at_the_cap(self):
+        from src.algorithms.vgb_tree import sample_vgb_tree
+
+        examples = [dict(initial_state=[1], nonpass=True), dict(initial_state=[2], nonpass=True),
+                    dict(initial_state=[1]), dict(initial_state=[2]), dict(initial_state=[1], invalid=True)]
+        rows = sample_vgb_tree(Harness(), self.Chemistry, examples, Verifier(), dict(max_steps=0))
+        self.assertEqual([s["output"] for s in rows], ["A", "B", "A", "", ""])
+        self.assertEqual([s["stats"]["duplicates_avoided"] for s in rows], [0, 0, 0, 1, 0])
+        self.assertEqual(rows[-1]["stats"]["invalid_leaves"], 1)
+        self.assertTrue(all(s["stats"]["nfe"] == s["stats"]["verifier_nfe"] == 0 for s in rows))
+
+    def test_invalid_walk_reuses_leaf_backtrack_and_returns_empty_on_exhaustion(self):
+        from src.algorithms.vgb_tree import sample_vgb_tree
+
+        row, = sample_vgb_tree(Harness((-math.inf, 0.0)), self.Chemistry,
+                               [dict(initial_state=[0], invalid=True)], Verifier(), dict(max_steps=2, L_b=0))
+        self.assertIsNone(row["state"])
+        self.assertEqual(row["stats"]["invalid_leaves"], 2)
+        self.assertEqual(row["stats"]["leaf_backtrack"], 1)
+        self.assertFalse(row["stats"]["accepted"])
+
+    def test_partial_at_cap_cannot_be_decoded_as_a_pass(self):
+        from src.algorithms.vgb_tree import sample_vgb_tree
+
+        class NoTerminalMass(self.Chemistry):
+            reward = staticmethod(lambda example, text: 0.0)
+
+        row, = sample_vgb_tree(Harness(), NoTerminalMass, [dict(initial_state=[0])], Verifier(),
+                               dict(max_steps=1, terminal_force_complete=False))
+        self.assertEqual((row["output"], row["state"]), ("", None))
+        self.assertEqual(row["stats"]["empty_slots"], 1)
+        self.assertFalse(row["stats"]["leaf_reached"])
+        self.assertGreater(row["stats"]["nfe"], 0)
+
+    def test_verifier_hits_apply_live_parent_penalty_and_coalesce_only_exact_states(self):
+        from src.algorithms.vgb_tree import _Memory
+
+        for novelty in (True, False):
+            h, v = Harness(), Verifier()
+            memory = _Memory(h, self.Chemistry, v, dict(memory=True, exclusion=False, novelty=novelty), set())
+            a, b = [0, 1], [1, 0]
+            self.assertEqual(memory.values([{}] * 3, [a, a, b], h), [1.0] * 3)
+            for state in ([2, 1], [2, 1], [1, 1]):
+                memory.inspect_leaf({}, state, a)
+            self.assertEqual(memory.values([{}, {}], [a, b], h), [1 / 3 if novelty else 1.0, 1.0])
+            self.assertEqual(v.batches, [[(0, 1), (1, 0)]])
+            self.assertEqual(memory.stats["new_leaf_edges"], 2)
+            self.assertEqual(memory.stats["verifier_cache_hits"], 3)
+
+    def test_inference_rows_and_round4_summary_include_empty_slots_at_zero_cost(self):
+        from jobs.summarize_tree_round4 import read_run
+        from src.algorithms.config import value_guidance_config
+        from src.algorithms.vgb_tree import TREE_COUNTERS
+        from src.qm9 import utils
+        with patch.dict(sys.modules, {"utils": utils}):
+            from src.qm9.inference import run_value_guided
+
+        cfg = {"algorithms": {"value_guidance": {"max_steps": 1, "stop_on_eos": False}}}
+        examples = [{"id": f"qm9-val-{i}", "initial_state": [0]} for i in range(3)]
+        h, v = Harness((-math.inf, 0.0)), Verifier()
+        rows = run_value_guided(self.Chemistry, h, v, examples, cfg, "VGB-Tree", rank=1)
+        self.assertEqual([row["output"] for row in rows], ["A", "", ""])
+        metrics = dict(algorithm="VGB-Tree", sampler_config=value_guidance_config(cfg, "VGB-Tree"), seed=1,
+                       num_samples=3, total_model_nfe=len(h.calls), sampling_seconds=1, unique_valid_pass95=1,
+                       verifier_nfe=1, verifier_evaluations=sum(map(len, v.batches)))
+        metrics.update({k: sum(r["stats"][k] for r in rows) for k in TREE_COUNTERS})
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            (directory / "full.log").write_text("run | metrics " + json.dumps(metrics))
+            (directory / "full.jsonl").write_text("\n".join(map(json.dumps, rows)))
+            summary, curve = read_run(directory, "full", 1, 3)
+        self.assertEqual((summary["model_nfe"], summary["adjusted_cost"]), (1, 1.1367))
+        self.assertEqual((summary["empty_slots"], summary["duplicates_avoided"]), (2, 2))
+        self.assertEqual(summary["heavy_atom_histogram_valid_outputs"], '{"3": 1}')
+        self.assertEqual(summary["heavy_atom_histogram_distinct_pass95"], '{"3": 1}')
+        self.assertEqual(curve.spent["model"], [0, 1, 1, 1])
+        self.assertEqual(curve.prefix("adjusted", 11367), (11367, 1, 1))
+
+    def test_round4_rule_allows_early_crossing_and_requires_strict_full_on_both_axes(self):
+        from jobs.summarize_tree_round3 import CoverageCurve
+        from jobs.summarize_tree_round4 import evaluate_arm
+
+        def curve(entries):
+            result = CoverageCurve()
+            for model, verifier, count in entries:
+                result.append(model, verifier, count, count)
+            return result
+
+        momentum = curve([(1, 0, 1), (1, 0, 2), (2, 0, 2)])
+        # An early deficit is diagnostic. A finished arm retains its observed count.
+        tree = curve([(2, 0, 2), (1, 0, 3)])
+        points, _, rank = evaluate_arm("full", tree, momentum)
+        self.assertEqual(rank, (1, 1, 0))
+        self.assertTrue(any(p["margin"] < 0 for p in points))
+        # Tie at Momentum's full ceiling fails, as does a verifier-heavy win
+        # whose adjusted prefix cannot include its final pass at that ceiling.
+        self.assertIsNone(evaluate_arm("full", momentum, momentum)[2])
+        costly = curve([(2, 0, 2), (1, 10, 3)])
+        self.assertIsNone(evaluate_arm("full", costly, momentum)[2])
+
+
 class SizeMetricTests(unittest.TestCase):
     def test_round3_gate_checks_early_crossings_both_axes_and_a_stopped_sampler(self):
         from jobs.summarize_tree_round3 import CoverageCurve, evaluate_axis, matched_curve

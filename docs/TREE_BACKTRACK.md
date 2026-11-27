@@ -1,6 +1,6 @@
 # Tree-Backtrack for masked QM9 generation
 
-Tree-Backtrack searches for distinct valid canonical SMILES with QED ≥ 0.5614854131280362. The tree shares model predictions and visited paths across unconditional generation slots. The primary coverage metric is now distinct Pass95 with at most nine heavy atoms. [Round 3](#round-3) describes budgeted search and the matched-cost CECS comparison. [Round 2](#round-2) records the single-output protocol. The design and hypotheses below record the original confidence-ordered search.
+Tree-Backtrack searches for distinct valid canonical SMILES with QED ≥ 0.5614854131280362. The primary coverage metric is distinct Pass95 with at most nine heavy atoms. Round 4 applies cross-slot memory to VGB-Momentum after the shared prefix tree saturated. Earlier rounds record the confidence-ordered, prefix and budgeted searches. [Round 4](#round-4) · [Round 3](#round-3) · [Round 2](#round-2)
 
 ## Design iterations
 
@@ -142,7 +142,7 @@ Each model and verifier batch is fully charged before its first discovery. If a 
 
 1. Run seed 1 on the same 512 ordered validation slots for B ∈ {32, 128, 256}, VGB-Momentum and Base, with fresh model/solver state per arm and config-cecs assets. Freeze shortlist 4, frontier width 32, priority noise 0.25 and model temperature 1. The primary metric is U95 ≤9. Base is a size and cost reference.
 2. A Tree budget qualifies only if U95 ≤9 **never falls below Momentum** on either axis through Momentum's full spend, and is **strictly greater** at both the smaller pairwise spend and the full Momentum ceiling on each axis. Ties earlier in the curve are allowed. Endpoint wins cannot erase an earlier loss. These are equal *allowed* budgets. A smaller B may qualify if its observed final count still beats Momentum when Momentum has spent its full budget.
-3. Choose the smallest qualifying B. If none qualifies, record `none` and skip seed 0. Otherwise run Tree at that B, Momentum and Base on 6,695 seed-0 validation slots. Report whether the identical dominance criterion holds on seed 0, including losses. One pilot and one held-out seed establish only the measured curves. Round 3 has no CECS measurements yet.
+3. Choose the smallest qualifying B. If none qualifies, record `none` and skip seed 0. Otherwise run Tree at that B, Momentum and Base on 6,695 seed-0 validation slots. Report whether the identical dominance criterion holds on seed 0, including losses. One pilot and one held-out seed establish only the measured curves. The Round 4 section records the pilot outcome.
 
 Both allocations run the CPU unit suite first, then time inference and comparison with `stage`. Each writes to `outputs/cecs/tree_round3/<job-id>/`. The full job reads the named pilot's selection after successful completion. If the pilot declines every budget, the dependent job records the skip without loading a model. The pilot directory contains `selected_budget.txt`, `decision.txt`, the two CSVs and each arm's JSONL and log. The full directory also records the pilot ID and decision. Submit from the CECS checkout. [Slurm job](../jobs/cecs_tree_round3.sbatch)
 
@@ -152,6 +152,35 @@ mkdir -p "$HOME/data/logs"
 pilot=$(sbatch --parsable jobs/cecs_tree_round3.sbatch pilot)
 pilot=${pilot%%;*}
 sbatch --dependency="afterok:$pilot" jobs/cecs_tree_round3.sbatch full "$pilot"
+```
+
+## Round 4
+
+Job 1679 finished the seed-1 pilot on 512 slots. At approximately 16k matched model NFE, B=32 found 94 distinct Pass95 molecules with ≤9 heavy atoms and Momentum found 50. At approximately 130k, B=256 found 153 and Momentum found 451. Tree led on adjusted cost only below roughly 100–150k. The Round 3 rule failed and seed 0 was skipped. Validity near 56% and frequent 10- or 1–2-heavy-atom outputs suggest size drift under left-to-right reveal. The low-temperature frontier also appears to exhaust its preferred branches. On seed 0 Momentum reached about 93% Pass95 but returned 3,990 distinct passes in 6,695 slots. About 40% of slots added no distinct pass, including nonpassing outputs.
+
+### Native walk and shared memory
+
+`VGB-Tree` uses Momentum's random MDLM reveal positions, candidate draws, verifier weights, direction switches, backward moves and configured step budget. The new arms process slots in validation order so an early output prefix can only use memory populated during that prefix. Each arm starts with empty memory. CECS uses full 32-token states with EOS stopping disabled. QM9's existing terminal acceptance also permits a valid below-threshold molecule to end a slot.
+
+- Cache the complete denoiser logit matrix and raw learned verifier value by exact token vector within a shared prompt, initial state and declared reward context. Coalesce repeated verifier misses in a batch. Cache logits on CPU in their original dtype. Bound the two caches at 65,536 model rows and 262,144 verifier rows per context using least-recently-used eviction. An evicted row costs another evaluation. Cache reuse does not buy extra walk steps.
+- At a reached terminal, use the exact scorer. Reject an invalid molecule or a canonical identity already in the run's emitted Pass95 archive. Take Momentum's leaf remask while its usual budget permits. Each slot produces one row. An excluded final state or an unfinished state at the cap produces an empty failure row with all charges. The no-exclusion arm keeps Momentum's usual terminal and fallback behavior.
+- Remember the raw terminal children reached from each observed partial parent, including invalid leaves and different token spellings of the same canonical molecule. With novelty enabled, divide a partial state's learned value by `1 + number of distinct visited terminal children`. Apply the factor after reading the raw value, including on cache hits. Repeating the same edge adds no penalty. No-novelty keeps exclusion and both neural caches. No-exclusion keeps the caches and novelty. Disabling memory and exclusion together replays the original batched walk.
+- Each row reports `nfe`, `verifier_nfe`, `model_cache_hits`, `verifier_cache_hits`, their sum `cache_hits`, and `duplicates_avoided` (rejection events, including repeated attempts at one molecule). A hit contributes zero to its network's NFE. For compatibility with Momentum the model axis includes its one-unit charge per leaf remask. `denoiser_evaluations` counts actual denoiser rows. The summary reports both all-valid and distinct-Pass95 heavy-atom histograms, unrestricted U95 and U95 ≤9. Size never gates generation.
+
+The pilot uses `--no-vgb-tree-novelty` and `--no-vgb-tree-exclusion` for the individual ablations. The replay control uses `--no-vgb-tree-memory --no-vgb-tree-exclusion`. A cache hit consumes the same native walk step as a miss. At the walk limit Momentum can still take its ordinary forward-only completion steps. No additional rejection retry begins at or beyond that limit.
+
+### Pre-registered decision rule
+
+1. On seed 1, run full VGB-Tree, no-novelty, no-exclusion and VGB-Momentum on the same 512 slots and CECS assets. For each arm versus Momentum, use the longest ordered output prefix within each ceiling, retaining empty slots and zero-cost ties. Compare on model NFE and on adjusted cost `model_nfe + 0.1367 × verifier_nfe`. Publish the Round 3 prefix grid including every Momentum completion.
+2. On **each** axis the common ceiling is the smaller of the arm's and Momentum's total spend. Require **U95 ≤9 at least equal to Momentum at the common ceiling and strictly greater at Momentum's full ceiling**, on both axes. Intermediate crossings are reported. A candidate that finishes early receives credit only for observed outputs. Among qualifying arms select the largest U95 ≤9 margin at Momentum's full adjusted ceiling, then the largest margin at its full model ceiling. Break remaining ties in the order full, no-novelty, no-exclusion.
+3. If no arm qualifies, record `none` and skip seed 0. Otherwise rerun the selected arm and Momentum with per-output verifier logging on 6,695 seed-0 slots and apply the same two-axis rule. Both jobs run the unit tests first and write to `outputs/cecs/tree_round4/<job-id>/`. Read `comparison.csv`, `matched_prefixes.csv` and `decision.txt` alongside the per-arm JSONLs and logs.
+
+```bash
+cd "$HOME/data/sampling"
+mkdir -p "$HOME/data/logs"
+pilot=$(sbatch --parsable jobs/cecs_tree_round4.sbatch pilot)
+pilot=${pilot%%;*}
+sbatch --dependency="afterok:$pilot" jobs/cecs_tree_round4.sbatch full "$pilot"
 ```
 
 ## Tóm tắt tiếng Việt

@@ -3,10 +3,10 @@ import math
 
 DIFFUSION_BASELINES = {"ReMDM", "Two-Temperatures", "Temperature"}
 VGR_ALGORITHMS = {"VGR", "VGR-SWR"}
-ALGORITHMS = {"Base", "BoN", "BoN-MMR", "CARS", "VGR", "VGR-SWR", "VGB", "VGB-Momentum", "SMC", "Tree-Backtrack"} | DIFFUSION_BASELINES
-VALUE_GUIDED_ALGORITHMS = {"BoN", "VGR", "VGR-SWR", "VGB", "VGB-Momentum"}
-VGB_ALGORITHMS = {"VGB", "VGB-Momentum"}
-ALGORITHM_CONFIG_KEYS = {"BoN", "BoN-MMR", "VGR-SWR", "CARS", "value_guidance", "SMC", "Tree-Backtrack"} | DIFFUSION_BASELINES
+VGB_ALGORITHMS = {"VGB", "VGB-Momentum", "VGB-Tree"}
+VALUE_GUIDED_ALGORITHMS = {"BoN"} | VGR_ALGORITHMS | VGB_ALGORITHMS
+ALGORITHMS = {"Base", "BoN-MMR", "CARS", "SMC", "Tree-Backtrack"} | VALUE_GUIDED_ALGORITHMS | DIFFUSION_BASELINES
+ALGORITHM_CONFIG_KEYS = {"BoN", "BoN-MMR", "VGR-SWR", "CARS", "value_guidance", "SMC", "Tree-Backtrack", "VGB-Tree"} | DIFFUSION_BASELINES
 CARS_CONFIG_KEYS = {
     "batch_size", "length", "max_steps", "max_steps_multiplier",
     "prune_terminal_tokens", "reward_threshold", "stop_on_eos", "temperature",
@@ -431,7 +431,7 @@ def value_guidance_config(config, algorithm):
             cfg[section_name] = section
     if algorithm not in VGR_ALGORITHMS:
         _merge_section(cfg, root, "backward")
-    if algorithm == "VGB-Momentum":
+    if algorithm in {"VGB-Momentum", "VGB-Tree"}:
         _merge_section(cfg, root, "momentum")
     if algorithm not in VGR_ALGORITHMS:
         _merge_section(cfg, root, "state_value")
@@ -463,6 +463,16 @@ def value_guidance_config(config, algorithm):
     if algorithm not in VGR_ALGORITHMS:
         cfg.setdefault("L_b", 8)
         cfg.setdefault("B", 1)
-    if algorithm == "VGB-Momentum":
+    if algorithm in {"VGB-Momentum", "VGB-Tree"}:
         cfg.setdefault("chi", None)
+    if algorithm == "VGB-Tree":
+        options = {"memory": True, "novelty": True, "exclusion": True}
+        section = _algorithms_config(config).get(algorithm, {})
+        if not isinstance(section, dict) or set(section) - options.keys():
+            raise ValueError("algorithms.VGB-Tree supports memory, novelty and exclusion")
+        options.update(section)
+        if not all(isinstance(v, bool) for v in options.values()):
+            raise ValueError("VGB-Tree switches must be boolean")
+        options["novelty"] = options["memory"] and options["novelty"]
+        cfg.update(options)
     return cfg

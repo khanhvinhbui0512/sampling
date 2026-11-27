@@ -11,6 +11,7 @@ import time
 from tqdm.auto import tqdm
 
 from src.algorithms.algorithm_utils import force_complete
+from src.algorithms.algorithm_utils import CountingVerifier as _CountingVerifier
 from src.algorithms.config import (
     ALGORITHMS,
     DIFFUSION_BASELINES,
@@ -30,6 +31,7 @@ from src.algorithms.diffusion_baselines import sample_remdm, sample_temperature,
 from src.algorithms.diversity import MoleculeArchive
 from src.algorithms.vgb import sample_vgb
 from src.algorithms.vgb_momentum import sample_vgb_momentum
+from src.algorithms.vgb_tree import TREE_COUNTERS, sample_vgb_tree
 from src.algorithms.vgr import sample_vgr
 from src.algorithms.smc import sample_smc
 from src.algorithms.tree_backtrack import iter_tree_samples
@@ -463,25 +465,6 @@ def run_tree_backtrack(task_module, harness, verifier, examples, config, ledger_
     return completed
 
 
-class _CountingVerifier:
-    """Count only rows that reach the learned verifier, after exact-value shortcuts."""
-
-    def __init__(self, verifier, counts):
-        self.verifier = verifier
-        self.counts = counts
-
-    def __getattr__(self, name):
-        return getattr(self.verifier, name)
-
-    def values(self, examples, states, harness):
-        if hasattr(self.verifier, "values"):
-            scores = self.verifier.values(examples, states, harness)
-        else:
-            scores = [self.verifier.value(e, s, harness) for e, s in zip(examples, states)]
-        self.counts.update(map(id, examples))
-        return scores
-
-
 def run_value_guided(
     task_module,
     harness,
@@ -508,12 +491,15 @@ def run_value_guided(
         sampling_fn = sample_vgr
     elif algorithm == "VGB":
         sampling_fn = sample_vgb
+    elif algorithm == "VGB-Tree":
+        sampling_fn = sample_vgb_tree
     else:
         sampling_fn = sample_vgb_momentum
     grouped = {}
     for idx, example in enumerate(examples):
         grouped.setdefault(int(task_module.default_length(example)), []).append((idx, example))
-    if len(grouped) <= 1:
+    # Active tree memory must see the original slot order across all lengths.
+    if len(grouped) <= 1 or (algorithm == "VGB-Tree" and (cfg["memory"] or cfg["exclusion"])):
         samples = sampling_fn(harness, task_module, examples, verifier=verifier, config=cfg)
     else:
         samples = [None for _ in examples]
@@ -531,7 +517,8 @@ def run_value_guided(
         stats = dict(sample.get("stats", {}))
         if log_verifier:
             stats["verifier_nfe"] = verifier_counts[id(example)]
-        rows.append(build_row(task_module, example, harness, text, sample.get("state"), stats))
+        rows.append(build_row(task_module, example, harness, text, sample.get("state"), stats,
+                              qm9_info=sample.get("info") if algorithm == "VGB-Tree" else None))
     return rows
 
 
@@ -656,6 +643,12 @@ def main(args: argparse.Namespace):
             {key: value for key, value in tree_options.items() if value is not None})
     if args.count is not None:
         config.setdefault("data", {})["count"] = int(args.count)
+    vgb_tree_options = {key: getattr(args, f"vgb_tree_{key}", None) for key in ("memory", "exclusion", "novelty")}
+    if any(v is not None for v in vgb_tree_options.values()):
+        if args.algorithm != "VGB-Tree":
+            raise ValueError("VGB-Tree switches require --algorithm VGB-Tree")
+        config.setdefault("algorithms", {}).setdefault("VGB-Tree", {}).update(
+            {k: v for k, v in vgb_tree_options.items() if v is not None})
     value_guidance_cfg = value_guidance_section(config)
     apply_budget_overrides(config,args.algorithm,n=args.N,max_steps_multiplier=args.max_steps_multiplier,)
     if args.algorithm == "SMC":
@@ -674,7 +667,7 @@ def main(args: argparse.Namespace):
         value_guidance_cfg["K"] = args.K if str(args.K).lower() == "all" else int(args.K)
         if args.algorithm == "VGR-SWR":
             config.setdefault("algorithms", {}).setdefault(args.algorithm, {})["K"] = value_guidance_cfg["K"]
-    if args.algorithm == "VGR-SWR":
+    if args.algorithm in {"VGR-SWR", "VGB-Tree"}:
         value_guidance_config(config, args.algorithm)
     if args.output is not None:
         config["output"] = args.output
@@ -689,7 +682,7 @@ def main(args: argparse.Namespace):
 
     device = args.device or dist_info.get("device")
     try:
-        if args.algorithm in {"BoN-MMR", "Tree-Backtrack"} and dist_info.get("distributed"):
+        if args.algorithm in {"BoN-MMR", "Tree-Backtrack", "VGB-Tree"} and dist_info.get("distributed"):
             raise ValueError(f"{args.algorithm} requires one process so the archive is global to the run")
         examples = load_examples(task_module, config)
         count = config.get("data", {}).get("count")
@@ -763,16 +756,20 @@ def main(args: argparse.Namespace):
         metrics["sampling_seconds"] = max(item["sampling_seconds"] for item in work)
         metrics["verifier_evaluations"] = sum(item["verifier_evaluations"] for item in work)
         metrics["total_model_nfe"] = sum(float(row.get("stats", {}).get("nfe", 0)) for row in rows)
-        if args.algorithm in {"VGB", "VGB-Momentum", "VGR", "BoN", "Tree-Backtrack"}:
+        if args.algorithm in {"VGB", "VGB-Momentum", "VGB-Tree", "VGR", "BoN", "Tree-Backtrack"}:
             metrics["verifier_nfe"] = sum(row["stats"]["verifier_nfe"] for row in rows)
             if metrics["verifier_nfe"] != metrics["verifier_evaluations"]:
                 message = f"{args.algorithm} row costs disagree with the verifier's evaluation counter"
-                if args.algorithm == "Tree-Backtrack":
+                if args.algorithm in {"Tree-Backtrack", "VGB-Tree"}:
                     raise RuntimeError(message)
                 # Baseline logging is diagnostic only; never fail a finished run over it.
                 metrics["verifier_nfe_mismatch"] = True
                 logger.warning(message)
-        if args.algorithm == "SMC":
+        if args.algorithm == "VGB-Tree":
+            metrics["sampler_config"] = value_guidance_config(config, args.algorithm)
+            for key in TREE_COUNTERS:
+                metrics[key] = sum(row["stats"][key] for row in rows)
+        elif args.algorithm == "SMC":
             metrics["sampler_config"] = smc_config(config)
             metrics["smc_resampling_events"] = sum(row["stats"]["smc_resampling_events"] for row in rows)
             metrics["cost_scope"] = "Model NFE with verifier rows reported separately; shared populations charged in full before their first output"
@@ -831,6 +828,8 @@ if __name__ == "__main__":
     parser.add_argument("--smc-terminal-resample", action=argparse.BooleanOptionalAction, default=None)
     for key in ("cache", "exclusion", "backtracking"):
         parser.add_argument(f"--tree-{key}", action=argparse.BooleanOptionalAction, default=None)
+    for key in ("memory", "exclusion", "novelty"):
+        parser.add_argument(f"--vgb-tree-{key}", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--tree-reveal-policy", choices=["prefix", "confidence"])
     parser.add_argument("--tree-budget", type=int, help="Enable anytime Tree with this many model rows per slot.")
     parser.add_argument("--tree-backtrack-trigger", choices=["terminal", "drawdown"])

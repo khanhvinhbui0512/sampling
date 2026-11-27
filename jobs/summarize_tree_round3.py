@@ -40,9 +40,9 @@ def integer_cost(value):
     return value
 
 
-def summarize_run(arm, rows, metrics, seed, slots, budget):
+def summarize_run(arm, rows, metrics, seed, slots, budget, *, method=None):
     tree = budget is not None
-    method = "Tree-Backtrack" if tree else BASELINES[arm]
+    method = method or ("Tree-Backtrack" if tree else BASELINES[arm])
     if metrics["algorithm"] != method or metrics["seed"] != seed:
         raise ValueError(f"{arm}: unexpected method or seed")
     if tree:

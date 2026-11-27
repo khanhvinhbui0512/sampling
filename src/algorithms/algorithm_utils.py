@@ -2,6 +2,25 @@ import random
 import torch
 
 
+class CountingVerifier:
+    """Count learned rows by output owner after exact-value shortcuts."""
+
+    def __init__(self, verifier, counts):
+        self.verifier = verifier
+        self.counts = counts
+
+    def __getattr__(self, name):
+        return getattr(self.verifier, name)
+
+    def values(self, examples, states, harness):
+        if hasattr(self.verifier, "values"):
+            scores = self.verifier.values(examples, states, harness)
+        else:
+            scores = [self.verifier.value(e, s, harness) for e, s in zip(examples, states)]
+        self.counts.update(map(id, examples))
+        return scores
+
+
 def masked_positions(state, mask_id):
     return [idx for idx, token in enumerate(state) if int(token) == int(mask_id)]
 
