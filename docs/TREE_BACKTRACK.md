@@ -183,6 +183,26 @@ pilot=${pilot%%;*}
 sbatch --dependency="afterok:$pilot" jobs/cecs_tree_round4.sbatch full "$pilot"
 ```
 
+### Measured outcome
+
+The seed-1 pilot (job 1681) selected the full arm: 453 distinct Pass95 identities with at most nine heavy atoms at 86,278 model NFE, against Momentum's 451 at 130,492. The ablations qualified at the common ceiling but lost at Momentum's full ceiling (no-novelty 448, no-exclusion 444).
+
+Job 1682 ran the selected arm and Momentum on 6,695 seed-0 slots and passed the rule on both axes.
+
+| Arm | U95 | U95 ≤9 | Duplicate share among passes | Model NFE/output | Verifier NFE/output | Scaffolds | U95 at 214k | U95 at 1M |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| VGB-Tree | 5,038 | 4,954 | 0.00% | 219.6 | 3,942.3 | 274 | 1,164 | 4,025 |
+| VGB-Momentum | 3,990 | 3,905 | 35.94% | 254.4 | 4,493.4 | 237 | 767 | 2,735 |
+
+Margins in U95 ≤9: +1,407 at the common model ceiling of 1,469,964, +1,049 at Momentum's full model ceiling of 1,703,274, +1,376 at the common adjusted ceiling of 5,078,027, and +1,049 at Momentum's full adjusted ceiling. Momentum's 3,990 reproduces the independent job-1627 run exactly.
+
+VGB-Tree's lower Pass95 rate, 75.25% against 93.04%, follows from the gate: an excluded repeat no longer counts as a pass. Size drift did not return. 4,954 of 5,038 identities, or 98.3%, lie within the nine-heavy-atom limit, against 97.9% for Momentum.
+
+The gain tracks the baseline's duplicate share. At 512 slots Momentum repeats almost nothing and the margin is +2; at 6,695 slots it repeats 35.94% of its passes and the margin is +1,049. Exclusion converts collision mass into discoveries, so a pilot run on a scale where the baseline does not yet collide cannot measure its value. The maze port in `src/maze/protocol_v21.py` (job 1691) is the matching negative control: there the same memories left the walk cycling inside the explored region, 99.5% of streams ended stalled, and VGB-Tree lost to constrained left-to-right regeneration with exclusion by 5.354 distinct routes per board at 256 NFE. Memory pays when it redirects the search, not when it only filters the output.
+
+
 ## Tóm tắt tiếng Việt
 
 Ở seed 0, Tree cũ tìm được 2.216 phân tử Pass95 khác nhau nhưng chỉ 157 phân tử có tối đa 9 nguyên tử nặng. Khi tắt quay lui, con số này tăng lên 227. Round 2 dùng số phân tử Pass95 khác nhau có tối đa 9 nguyên tử nặng làm chỉ số chính. Tree mở mặt nạ từ trái sang phải, giữ xác suất EOS và PAD của mô hình trên các lựa chọn còn mở, rồi dừng mở rộng hậu tố khi gặp EOS. Pilot seed 1 so sánh phân bố kích thước với Base và quyết định có giữ quay lui sau thất bại ở lá hay không. Job 1675 đã chọn phương án không quay lui. Round 3 kiểm tra độ phủ ở cùng ngân sách mô hình và cùng chi phí đã điều chỉnh.
+
+Round 4 giữ nguyên cách đi và quay lui của VGB-Momentum, chỉ thêm bộ nhớ dùng chung giữa các slot: cache trạng thái, loại trừ phân tử đã xuất và phạt nhánh đã khai thác. Job 1682 trên 6.695 slot seed 0 cho 5.038 phân tử khác nhau so với 3.990 của Momentum, tăng 26%, đồng thời rẻ hơn 14% về NFE mô hình và có nhiều scaffold hơn. Mức lợi phụ thuộc tỉ lệ trùng của baseline: ở 512 slot gần như không trùng nên chỉ hơn 2 phân tử, ở 6.695 slot trùng 35,94% nên hơn 1.049. Thí nghiệm mê cung job 1691 là đối chứng âm: bộ nhớ chỉ có ích khi nó đẩy tìm kiếm sang vùng mới, chứ không phải khi chỉ lọc đầu ra.
