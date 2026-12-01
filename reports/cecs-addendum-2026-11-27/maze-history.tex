@@ -1,0 +1,36 @@
+\paragraph{Maze v1.}
+Pooled first-goal rates after early corruption at the v1 ceiling of $1{,}024$ (model NFE plus $w$ times verifier calls). The first successful path ends the run.
+\begin{center}\small\begin{tabular}{@{}lrrr@{}}\toprule
+Grid & $w$ & Any-position VGB & Left-to-right \\
+\midrule
+\(6\times6\) & 0.25 & 0.883 & 1.000 \\
+\(6\times6\) & 1 & 0.636 & 1.000 \\
+\(8\times8\) & 0.25 & 0.310 & 1.000 \\
+\(8\times8\) & 1 & 0.119 & 1.000 \\
+\(10\times10\) & 0.25 & 0.076 & 1.000 \\
+\(10\times10\) & 1 & 0.028 & 1.000 \\
+\bottomrule\end{tabular}\end{center}
+\paragraph{Maze v2.}
+Mean distinct suffix-preserving paths per board and seed (64 boards, 3 seeds).
+\begin{center}\small\begin{tabular}{@{}lrrr@{}}\toprule
+Arm / model NFE & 32 & 128 & 256 \\
+\midrule
+L2R regenerate & 0.43 & 1.95 & 2.93 \\
+L2R constrained & 2.24 & 4.85 & 6.04 \\
+VGB & 1.66 & 2.08 & 2.33 \\
+\bottomrule\end{tabular}\end{center}
+The intervals resample whole boards with all seeds and arms paired (2,000 bootstrap draws).
+\begin{center}\small\begin{tabular}{@{}rllrr@{}}\toprule
+NFE & Arm & Control & Arm $-$ control & Paired 95\% CI \\
+\midrule
+32 & VGB & L2R constrained & -0.589 & $[-0.776, -0.401]$ \\
+32 & VGB & L2R regenerate & +1.229 & $[+1.026, +1.438]$ \\
+32 & L2R constrained & L2R regenerate & +1.818 & $[+1.677, +1.948]$ \\
+128 & VGB & L2R constrained & -2.771 & $[-3.224, -2.349]$ \\
+128 & VGB & L2R regenerate & +0.130 & $[-0.349, +0.594]$ \\
+128 & L2R constrained & L2R regenerate & +2.901 & $[+2.307, +3.474]$ \\
+256 & VGB & L2R constrained & -3.708 & $[-4.386, -3.052]$ \\
+256 & VGB & L2R regenerate & -0.599 & $[-1.161, -0.078]$ \\
+256 & L2R constrained & L2R regenerate & +3.109 & $[+2.396, +3.812]$ \\
+\bottomrule\end{tabular}\end{center}
+At 128 model NFE, the pre-registered contrast (VGB minus L2R constrained) gave the verdict \emph{favors constrained L2R}.

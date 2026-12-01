@@ -1,0 +1,29 @@
+At each per-draw cap, pass@$k$ is the mean over tasks with at least $k$ draws. Parentheses give the eligible task count. Distinct passing ASTs are counted within task and summed.
+\begin{center}\small\begin{tabular}{@{}lrlrrrr@{}}\toprule
+Dataset & NFE & Decoder & pass@1 (\%) & pass@2 (\%) & Tasks solved & Distinct ASTs \\
+\midrule
+HumanEval & 128 & Base & 34.19 (155) & 42.58 (155) & 66/155 & 80 \\
+HumanEval & 128 & CARS & 17.10 (155) & 23.23 (155) & 36/155 & 42 \\
+HumanEval & 128 & ReMDM & 6.77 (155) & 11.61 (155) & 18/155 & 20 \\
+HumanEval & 128 & Two-Temperatures & 18.06 (155) & 23.87 (155) & 37/155 & 49 \\
+HumanEval & 128 & VGB & 19.03 (155) & 25.16 (155) & 39/155 & 48 \\
+HumanEval & 128 & VGB-Momentum & 18.71 (155) & 24.52 (155) & 38/155 & 47 \\
+HumanEval & 256 & Base & 40.32 (155) & 45.81 (155) & 71/155 & 88 \\
+HumanEval & 256 & CARS & 35.48 (155) & 43.87 (155) & 68/155 & 83 \\
+HumanEval & 256 & ReMDM & 12.26 (155) & 18.71 (155) & 29/155 & 36 \\
+HumanEval & 256 & Two-Temperatures & 28.71 (155) & 38.06 (155) & 59/155 & 81 \\
+HumanEval & 256 & VGB & 36.77 (155) & 43.87 (155) & 68/155 & 87 \\
+HumanEval & 256 & VGB-Momentum & 36.77 (155) & 44.52 (155) & 69/155 & 87 \\
+MBPP & 128 & Base & 38.46 (221) & 50.23 (221) & 111/221 & 138 \\
+MBPP & 128 & CARS & 21.04 (221) & 29.41 (221) & 65/221 & 80 \\
+MBPP & 128 & ReMDM & 7.92 (221) & 14.48 (221) & 32/221 & 35 \\
+MBPP & 128 & Two-Temperatures & 32.13 (221) & 44.34 (221) & 98/221 & 133 \\
+MBPP & 128 & VGB & 27.38 (221) & 37.10 (221) & 82/221 & 107 \\
+MBPP & 128 & VGB-Momentum & 26.47 (221) & 36.20 (221) & 80/221 & 103 \\
+MBPP & 256 & Base & 52.49 (221) & 57.47 (221) & 127/221 & 173 \\
+MBPP & 256 & CARS & 39.59 (221) & 51.58 (221) & 114/221 & 143 \\
+MBPP & 256 & ReMDM & 15.61 (221) & 25.34 (221) & 56/221 & 68 \\
+MBPP & 256 & Two-Temperatures & 41.86 (221) & 53.85 (221) & 119/221 & 175 \\
+MBPP & 256 & VGB & 44.34 (221) & 53.85 (221) & 119/221 & 159 \\
+MBPP & 256 & VGB-Momentum & 43.89 (221) & 53.39 (221) & 118/221 & 157 \\
+\bottomrule\end{tabular}\end{center}

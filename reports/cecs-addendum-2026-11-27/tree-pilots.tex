@@ -1,0 +1,26 @@
+\begin{center}\small\begin{tabular}{@{}llrrr@{}}\toprule
+Round (job) & Pilot arm & \U & \Unine & Model NFE \\
+\midrule
+1 (1631) & Full & 326 & -- & 2,063 \\
+ & No cache & 326 & -- & 27,232 \\
+ & No exclusion & 238 & -- & 2,028 \\
+ & Forward only & 394 & -- & 2,624 \\
+\addlinespace
+2 (1675) & Terminal repair & 151 & 79 & 2,774 \\
+ & Forward only & 168 & 88 & 2,846 \\
+ & VGB-Momentum & 455 & 451 & 130,492 \\
+\addlinespace
+3 (1679) & $B=32$ & 371 & 94 & 16,384 \\
+ & $B=128$ & 508 & 127 & 65,536 \\
+ & $B=256$ & 663 & 153 & 131,072 \\
+ & VGB-Momentum & 455 & 451 & 130,492 \\
+\addlinespace
+4 (1681) & Full & 458 & 453 & 86,278 \\
+ & No novelty & 455 & 448 & 89,739 \\
+ & No exclusion & 450 & 444 & 81,092 \\
+ & VGB-Momentum & 455 & 451 & 130,492 \\
+\bottomrule\end{tabular}\end{center}
+\par\noindent Round 1. At the common adjusted budget of 3,137.1838, repair found 312 distinct passes and forward-only search found 281.
+\par\noindent Round 2. Terminal backtracking did not help under the pilot criterion. Use forward-only Tree.
+\par\noindent Round 3. Pilot failed. Skip seed 0.
+\par\noindent Round 4. Pilot selected full.

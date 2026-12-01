@@ -19,8 +19,6 @@ try:
 except (ImportError, OSError):
     plt = None
 import numpy as np
-from rdkit import Chem
-from rdkit.Chem.Scaffolds import MurckoScaffold
 
 
 REPORT = Path(__file__).resolve().parent
@@ -30,10 +28,21 @@ METHODS = ("Base", "BoN", "VGR", "VGB", "VGB-Momentum", "ReMDM",
            "Two-Temperatures", "Temperature", "VGR-SWR", "BoN-MMR", "SMC-one", "SMC-all")
 N16_METHODS = ("ReMDM", "Two-Temperatures")
 PENDING = r"\textit{pending}"
+TEXT_LABELS = {"base": "Base", "remdm": "ReMDM", "two_temperatures": "Two-Temperatures",
+               "vgb": "VGB", "vgb_momentum": "VGB-Momentum", "cars": "CARS"}
+NAVY, TEAL, ORANGE, PURPLE = "#19344D", "#087F73", "#B34C2B", "#705592"
+PLOT_STYLE = {"font.family": "DejaVu Sans", "font.size": 9, "text.color": NAVY,
+              "axes.labelcolor": NAVY, "axes.titlecolor": NAVY, "axes.spines.top": False,
+              "axes.spines.right": False, "axes.edgecolor": "#ADB9C5", "axes.grid": True,
+              "axes.grid.axis": "y", "axes.axisbelow": True, "grid.color": "#E4EAF0",
+              "xtick.color": NAVY, "ytick.color": NAVY}
 
 
 @lru_cache(maxsize=65_536)
 def chemistry(smiles):
+    from rdkit import Chem
+    from rdkit.Chem.Scaffolds import MurckoScaffold
+
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         raise ValueError(f"RDKit cannot parse valid canonical SMILES {smiles!r}")
@@ -409,7 +418,7 @@ def maze_v1(directory):
             "\n" + small_table("lrrr", ["Grid", "$w$", "Any-position VGB", "Left-to-right"], rows))
 
 
-def maze_repairs(directory, version):
+def maze_repairs(directory, version, *, table_only=False):
     if directory is None:
         return pending(f"Maze {version}")
     path = directory / "summary.json"
@@ -418,7 +427,8 @@ def maze_repairs(directory, version):
     s = json.loads(path.read_text(encoding="utf-8"))
     if s["protocol"] != f"maze-{version}":
         raise ValueError(f"{path}: expected maze-{version}, found {s['protocol']!r}")
-    labels = {"l2r_regenerate": "L2R regenerate", "l2r_constrained": "L2R constrained", "vgb": "VGB",
+    labels = {"l2r_regenerate": "L2R regenerate", "l2r_constrained": "L2R constrained", "vgb": "VGB", "cars": "CARS",
+              "vgb_momentum": "VGB-Momentum",
               "vgb_tree": "VGB-Tree", "l2r_constrained_excl": "L2R constrained with exclusion"}
 
     def label(arm):
@@ -431,17 +441,38 @@ def maze_repairs(directory, version):
     arms = list(dict.fromkeys(p["arm"] for p in s["means"]))
     rows = [tex_row([label(a), *(number(means[a, b], 2) for b in budgets)]) for a in arms]
     table = small_table("l" + "r" * len(budgets), ["Arm / model NFE", *map(str, budgets)], rows)
+    if table_only:
+        return table
+    if version == "v2.3":
+        budget = s["primary_budget"]
+        c = next(p for p in s["contrasts"] if p["arm"] == "cars" and p["control"] == "l2r_constrained_excl"
+                 and p["budget"] == budget)
+        lo, hi = (number(x, 2) for x in c["ci95"])
+        cars, l2r = (number(means[a, budget], 2) for a in ("cars", "l2r_constrained_excl"))
+        momentum = means["vgb_momentum", budget]
+        return (f"At {budget} model NFE, CARS found {cars} routes per board and seed and constrained L2R with "
+                f"exclusion found {l2r}. The paired difference was {c['mean_difference']:+.2f} "
+                rf"(95\% interval $[{lo}, {hi}]$). At that ceiling, VGB-Momentum found {momentum:.2f} "
+                f"routes and VGB found {means['vgb', budget]:.2f}.")
     contrasts = []
     for p in s["contrasts"]:
         lo, hi = p["ci95"]
         contrasts.append(tex_row([number(p["budget"]), label(p["arm"]), label(p["control"]),
                                   f"{p['mean_difference']:+.3f}", f"$[{lo:+.3f}, {hi:+.3f}]$"]))
     ci_table = small_table("rllrr", ["NFE", "Arm", "Control", "Arm $-$ control", r"Paired 95\% CI"], contrasts)
-    return (f"Mean distinct suffix-preserving paths per board and seed "
+    if version == "v2.2":
+        framing = (r"VGB-Momentum uses the same maze proposal and verifier as VGB and persists its walk direction "
+                   r"with $\chi=1$. A direction switch consumes one model evaluation. "
+                   "The panel reuses the v2.1 checkpoints and paired inputs.\n")
+        contrast = "the primary Momentum contrast"
+    else:
+        framing = ""
+        contrast = "the pre-registered contrast"
+    return (framing + f"Mean distinct suffix-preserving paths per board and seed "
             f"({s['evaluated_boards']} boards, {len(s['seeds'])} seeds).\n{table}\n"
             f"The intervals resample whole boards with all seeds and arms paired "
             f"({s['bootstrap_draws']:,} bootstrap draws).\n{ci_table}\n"
-            f"At {s['primary_budget']} model NFE, the pre-registered contrast "
+            f"At {s['primary_budget']} model NFE, {contrast} "
             f"({label(s.get('primary_arm', 'vgb'))} minus {label(s['primary_control'])}) "
             f"gave the verdict \\emph{{{tex(s['decision'])}}}.")
 
@@ -456,15 +487,207 @@ def text_results(directory):
     if not records:
         return pending(f"{path} equal-draw results")
     rows = []
-    labels = {"base": "Base", "remdm": "ReMDM", "two_temperatures": "Two-Temperatures", "vgb": "VGB"}
     for r in sorted(records, key=lambda r: (r["dataset"], r["budget"], r["policy"])):
         rates = [f"{percent(r[k])} ({r[k + '_tasks']})" for k in ("pass@1", "pass@2")]
-        rows.append(tex_row([tex(r["dataset"]), number(r["budget"]), labels.get(r["policy"], tex(r["policy"])),
+        rows.append(tex_row([tex(r["dataset"]), number(r["budget"]), TEXT_LABELS.get(r["policy"], tex(r["policy"])),
                              *rates, f"{r['solved_tasks']}/{r['tasks']}", number(r["distinct_passing_ast"])]))
     return (r"At each per-draw cap, pass@$k$ is the mean over tasks with at least $k$ draws. "
             r"Parentheses give the eligible task count. Distinct passing ASTs are counted within task and summed."
             "\n" + small_table("lrlrrrr", ["Dataset", "NFE", "Decoder", r"pass@1 (\%)", r"pass@2 (\%)",
                                            "Tasks solved", "Distinct ASTs"], rows))
+
+
+def text_budget_results(directory):
+    if directory is None:
+        return pending("Common-cost text comparison")
+    path = directory / "summary.jsonl"
+    if not path.is_file():
+        return pending(path)
+    common = {(r["dataset"], r["budget"], r["policy"]): r for r in json_lines(path)
+              if r["view"] == "common_cumulative_nfe"}
+    rows = []
+    for dataset, cap in sorted({(d, b) for d, b, _ in common}):
+        base, vgb = (common[dataset, cap, p] for p in ("base", "vgb"))
+        rows.append(tex_row([tex(dataset), number(cap), percent(base["pass_rate"], 1), percent(vgb["pass_rate"], 1),
+                             number(base["model_nfe"]), number(vgb["model_nfe"])]))
+    if not rows:
+        return pending(f"{path} common-NFE results")
+    highest = max(cap for _, cap, _ in common)
+    datasets = sorted({dataset for dataset, _, _ in common})
+    wins = []
+    for dataset in datasets:
+        base, vgb = (common[dataset, highest, p]["pass_rate"] for p in ("base", "vgb"))
+        if base is not None and vgb is not None and vgb > base:
+            wins.append(dataset)
+    takeaway = (f"At the {highest}-NFE cap, VGB had a higher retained-prefix pass rate on "
+                f"{' and '.join(wins)}.\n") if wins else ""
+    return takeaway + small_table("lrrrrr", ["Dataset", "Cap", r"Base pass (\%)", r"VGB pass (\%)",
+                                            "Base NFE", "VGB NFE"], rows)
+
+
+def text_takeaway(directory):
+    path = directory / "summary.jsonl" if directory else None
+    if path is None or not path.is_file():
+        return ""
+    records = [r for r in json_lines(path) if r["view"] == "equal_draws_and_cap"]
+    if not records:
+        return ""
+    cap = max(r["budget"] for r in records)
+    statements = []
+    for dataset in ("HumanEval", "MBPP"):
+        group = [r for r in records if r["budget"] == cap and r["dataset"] == dataset]
+        best = max(r["pass@1"] for r in group)
+        leaders = " and ".join(TEXT_LABELS[r["policy"]] for r in group if r["pass@1"] == best)
+        statements.append(f"{leaders} led {dataset} at {percent(best, 1)}\\%")
+    return f"At {cap} NFE, " + " and ".join(statements) + " on official pass@1."
+
+
+def text_pilot_results(directory):
+    policies = {"base": "Base", "vgb": "VGB", "vgb_momentum": "VGB-Momentum", "cars": "CARS"}
+    totals = {p: Counter() for p in policies}
+    cells = set()
+    for row in json_lines(directory / "summary.jsonl"):
+        if row["view"] != "equal_draws_and_cap":
+            continue
+        policy = row["policy"]
+        key = row["dataset"], row["budget"], policy
+        if policy not in policies or key in cells:
+            raise ValueError(f"Unexpected pilot row {key}")
+        cells.add(key)
+        totals[policy].update({metric: row[metric] for metric in ("passed", "draws", "model_nfe")})
+    if cells != {(d, b, p) for d in ("HumanEval", "MBPP") for b in (128, 256) for p in policies}:
+        raise ValueError("Expected both benchmarks and ceilings for all four pilot policies")
+    manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    run = directory.parent.name if directory.name == "llada" else directory.name
+    rows = [tex_row([label, f"{totals[p]['passed']}/{totals[p]['draws']}", number(totals[p]["model_nfe"])])
+            for p, label in policies.items()]
+    return (r"\begin{samepage}" + "\n" + r"\paragraph{Decoder extension pilot.}" + "\n"
+            f"Job~{tex(run)} measured Momentum and CARS on {len(manifest['task_ids'])} tasks, "
+            "four each from HumanEval and sanitized MBPP, using the archived Base and VGB controls. "
+            "Totals pool two draws per task at each of the 128 and 256 NFE ceilings. "
+            "CARS used a token-reveal step cap in this pilot. Its scale-up uses a separate cap on physical model rows.\n"
+            + small_table("lrr", ["Decoder", "Passing draws", "Total model NFE"], rows)
+            + "\n" + r"\end{samepage}")
+
+
+def run_progress(path):
+    progress = json.loads(path.read_text(encoding="utf-8"))
+    full = progress["text_extension"]
+    fetch = progress["checkpoint_download"]
+    feedback = progress["feedback_evaluation"]
+    rows = [
+        tex_row(["LLaDA-8B-Instruct Momentum and CARS", str(full["job"]), tex(full["state"]),
+                 f"{full['completed_tasks']}/{full['total_tasks']} tasks archived"]),
+        tex_row(["LLaDA-1.5 checkpoint download", str(fetch["job"]), tex(fetch["state"]),
+                 f"{fetch['complete_shards']}/{fetch['total_shards']} weight shards verified"]),
+        tex_row(["LLaDA-1.5 Base and VGB", str(feedback["job"]), tex(feedback["state"]),
+                 tex(feedback["detail"])]),
+    ]
+    return (r"\paragraph{CECS run status.}" + "\n"
+            f"Snapshot taken at {tex(progress['observed_utc'])}. The primary tables use completed runs. "
+            "The table below records the status of the LLaDA extensions.\n"
+            + small_table("lrrl", ["Run", "Job", "State", "Progress"], rows))
+
+
+def text_feedback_results(path):
+    labels = {"parent/base": "8B-Instruct Base", "parent/vgb": "8B-Instruct VGB",
+              "child/base": "1.5 Base", "child/vgb": "1.5 VGB"}
+    groups = {}
+    for result in json_lines(path):
+        if result["view"] == "common_cumulative_nfe":
+            key = result["dataset"], result["budget"]
+            by_policy = groups.setdefault(key, {})
+            policy = result["policy"]
+            if policy in by_policy:
+                raise ValueError(f"{path}: repeated paired row for {key} {policy}")
+            by_policy[policy] = result
+    if not groups or any(set(results) != set(labels) for results in groups.values()):
+        raise ValueError(f"{path}: expected all four checkpoint and decoder cells")
+    rows = []
+    for (dataset, cap), results in sorted(groups.items()):
+        for policy, label in labels.items():
+            r = results[policy]
+            guide = r["guide_values"] + r["guide_rewards"]
+            elapsed = (r["sampling_seconds"] + r["grading_seconds"]) / 60
+            rows.append(tex_row([tex(dataset), number(cap), label, percent(r["mean_public_reward"]), percent(r["pass_rate"]),
+                                 number(r["distinct_passing_ast"]), number(r["model_nfe"]),
+                                 number(guide), number(elapsed, 1)]))
+    return ("Each decoder uses its longest whole-draw prefix within the common model ceiling per task. "
+            "Public reward averages over draws with public examples. Time includes sampling and grading. "
+            "Guide calls count public-guide value and reward queries.\n"
+            + small_table("lrlrrrrrr", ["Dataset", "Cap", "Checkpoint and decoder", r"Public (\%)", r"Pass (\%)",
+                                       "ASTs", "Model NFE", "Guide calls", "Minutes"], rows))
+
+
+def plot_maze(path, directory):
+    summary = json.loads((directory / "summary.json").read_text(encoding="utf-8"))
+    budgets = sorted(summary["budgets"])
+    data = {(r["arm"], r["budget"]): r["distinct"] for r in summary["means"]}
+    styles = [
+        ("cars", "CARS", TEAL, "o", "-"),
+        ("l2r_constrained_excl", "L2R with exclusion", NAVY, "s", "-"),
+        ("l2r_constrained", "Constrained L2R", "#4B74A5", "^", "--"),
+        ("l2r_regenerate", "L2R regenerate", "#75828E", "v", ":"),
+        ("vgb", "VGB", ORANGE, "D", "-"),
+        ("vgb_momentum", "VGB-Momentum", PURPLE, "P", "--"),
+        ("vgb_tree", "VGB-Tree", "#916D3E", "X", ":"),
+    ]
+    with plt.rc_context(PLOT_STYLE):
+        fig, (routes, effect) = plt.subplots(1, 2, figsize=(8.4, 3.05), gridspec_kw={"width_ratios": [1.25, 1]})
+        for arm, label, color, marker, line in styles:
+            if (arm, budgets[0]) in data:
+                routes.plot(budgets, [data[arm, b] for b in budgets], label=label, color=color,
+                            marker=marker, linestyle=line, linewidth=1.7, markersize=4.2)
+        routes.set(title="Distinct valid routes", ylabel="Routes per board and seed", ylim=(0, None))
+
+        paired = sorted((r for r in summary["contrasts"] if r["arm"] == "cars"
+                         and r["control"] == "l2r_constrained_excl"), key=lambda r: r["budget"])
+        estimate = np.array([r["mean_difference"] for r in paired])
+        lower, upper = np.array([r["ci95"] for r in paired]).T
+        effect.axhline(0, color="#7D8996", linewidth=1, linestyle="--", zorder=1)
+        effect.errorbar(budgets, estimate, yerr=[estimate - lower, upper - estimate],
+                        fmt="o", color=TEAL, capsize=4, linewidth=1.6, zorder=2)
+        effect.set(title="CARS vs. L2R with exclusion", ylabel="Paired difference in routes")
+        for ax in (routes, effect):
+            ax.set_xscale("log", base=2)
+            ax.set_xticks(budgets, labels=budgets)
+            ax.set_xlabel("Model NFE ceiling")
+        fig.legend(*routes.get_legend_handles_labels(), loc="lower center", ncol=4, frameon=False, fontsize=8)
+        fig.tight_layout(rect=(0, 0.18, 1, 1), w_pad=2.2)
+        fig.savefig(path, bbox_inches="tight", pad_inches=0.05)
+        plt.close(fig)
+
+
+def plot_text(path, directory):
+    records = [r for r in json_lines(directory / "summary.jsonl") if r["view"] == "equal_draws_and_cap"]
+    by_setting = {(r["dataset"], r["policy"], r["budget"]): r for r in records}
+    if not by_setting:
+        raise ValueError("No equal-draw text results for the figure")
+    styles = {"base": (NAVY, "o", "-"), "remdm": ("#75828E", "v", ":"),
+              "two_temperatures": ("#4B74A5", "^", "--"), "vgb": (ORANGE, "D", "-"),
+              "vgb_momentum": (PURPLE, "P", "--"), "cars": (TEAL, "s", "-")}
+    caps = sorted({b for _, _, b in by_setting})
+    quality = {key: 100 * r["pass@1"] for key, r in by_setting.items()}
+    diversity = {key: 100 * r["distinct_passing_ast"] / r["pass@1_tasks"] for key, r in by_setting.items()}
+    with plt.rc_context(PLOT_STYLE):
+        fig, axes = plt.subplots(2, 2, figsize=(8.4, 3.85), sharex=True, sharey="row")
+        for col, dataset in enumerate(("HumanEval", "MBPP")):
+            tasks = max(r["pass@1_tasks"] for r in records if r["dataset"] == dataset)
+            axes[0, col].set_title(f"{dataset} · {tasks} tasks")
+            axes[1, col].set_xlabel("Model NFE ceiling per draw")
+            for ax, metric in zip(axes[:, col], (quality, diversity)):
+                for policy, (color, marker, line) in styles.items():
+                    if (dataset, policy, caps[0]) in metric:
+                        ax.plot(caps, [metric[dataset, policy, b] for b in caps], label=TEXT_LABELS[policy],
+                                color=color, marker=marker, linestyle=line, linewidth=1.7, markersize=4.5)
+                ax.set(xlim=(caps[0] - 18, caps[-1] + 18), ylim=(0, 10 * math.ceil(max(metric.values()) / 10 + 0.5)))
+                ax.set_xticks(caps)
+        axes[0, 0].set_ylabel("Official pass@1 (%)")
+        axes[1, 0].set_ylabel("Distinct passing ASTs\nper 100 tasks")
+        fig.legend(*axes[0, 0].get_legend_handles_labels(), loc="lower center", ncol=3, frameon=False, fontsize=8)
+        fig.tight_layout(rect=(0, 0.15, 1, 1), w_pad=2.2)
+        fig.savefig(path, bbox_inches="tight", pad_inches=0.05)
+        plt.close(fig)
 
 
 def plot_cost(path, main):
@@ -538,9 +761,12 @@ def build(args):
     else:
         smc = pending("SMC comparison")
 
-    maze = [r"\paragraph{Maze v1.}", maze_v1(job_dir(args.maze_v1)),
-            r"\paragraph{Maze v2.}", maze_repairs(job_dir(args.maze_v2), "v2"),
-            r"\paragraph{Maze v2.1.}", maze_repairs(job_dir(args.maze_v21), "v2.1")]
+    maze_version, maze_job = next((version, job) for version, job in
+                                 (("v2.3", args.maze_v23), ("v2.2", args.maze_v22), ("v2.1", args.maze_v21))
+                                 if job or version == "v2.1")
+    maze_history = [r"\paragraph{Maze v1.}", maze_v1(job_dir(args.maze_v1)),
+                    r"\paragraph{Maze v2.}", maze_repairs(job_dir(args.maze_v2), "v2")]
+    maze = rf"\textbf{{Maze {maze_version}.}} " + maze_repairs(job_dir(maze_job), maze_version)
     figure_note = ""
     if plt is None:
         figure_note = "Figures omitted because Matplotlib is unavailable."
@@ -556,8 +782,16 @@ def build(args):
         "tree-v1.tex": tree_v1_results(full, forward, main["VGB-Momentum"]),
         "tree-pilots.tex": tree_pilots(cecs),
         "tree-round4.tex": round4,
-        "maze.tex": "\n".join(maze),
+        "maze.tex": maze,
+        "maze-table.tex": maze_repairs(job_dir(maze_job), maze_version, table_only=True) if args.maze_v23 else "",
+        "maze-history.tex": "\n".join(maze_history),
         "text.tex": text_results(job_dir(args.text)),
+        "text-takeaway.tex": text_takeaway(job_dir(args.text)),
+        "text-budget.tex": text_budget_results(job_dir(args.text)),
+        "text-pilot.tex": text_pilot_results(job_dir(args.text_pilot)) if args.text_pilot else "",
+        "text-feedback.tex": (text_feedback_results(job_dir(args.text_paired)) if args.text_paired
+                              else "The paired evaluation is pending at this report snapshot."),
+        "run-progress.tex": run_progress(job_dir(args.progress)) if args.progress else "",
         "figure-note.tex": figure_note,
     }
     with TemporaryDirectory(dir=REPORT) as work:
@@ -565,6 +799,10 @@ def build(args):
         for name, fragment in fragments.items():
             (stage / name).write_text(fragment + "\n", encoding="utf-8")
         if plt is not None:
+            if args.maze_v23 and (job_dir(args.maze_v23) / "summary.json").is_file():
+                plot_maze(stage / "maze-results.pdf", job_dir(args.maze_v23))
+            if args.text and (job_dir(args.text) / "summary.jsonl").is_file():
+                plot_text(stage / "text-results.pdf", job_dir(args.text))
             if completed:
                 plot_cost(stage / "u95-cost.pdf", completed)
             sizes = [r for r in (main["VGB-Momentum"], one, full, selected) if r]
@@ -577,7 +815,7 @@ def build(args):
                 writer.writeheader()
                 writer.writerows(records)
         # A rebuild without plots or data must not reuse artifacts from a previous job.
-        for name in ("u95-cost.pdf", "heavy-atoms.pdf", "summary.csv"):
+        for name in ("u95-cost.pdf", "heavy-atoms.pdf", "maze-results.pdf", "text-results.pdf", "summary.csv"):
             if not (stage / name).exists():
                 (REPORT / name).unlink(missing_ok=True)
         for artifact in stage.iterdir():
@@ -595,7 +833,12 @@ if __name__ == "__main__":
     parser.add_argument("--maze-v2", type=Path, default=Path("outputs/cecs/maze_v2/1677"),
                         help="paired maze job directory (default outputs/cecs/maze_v2/1677)")
     parser.add_argument("--maze-v21", type=Path, help="optional maze v2.1 job with a paired summary.json")
+    parser.add_argument("--maze-v22", type=Path, help="maze v2.2 job with the VGB-Momentum comparison")
+    parser.add_argument("--maze-v23", type=Path, help="maze v2.3 job with the CARS comparison")
     parser.add_argument("--text", type=Path, help="text_v2 job directory with merged summary.jsonl")
+    parser.add_argument("--text-pilot", type=Path, help="small decoder-extension pilot with archived controls")
+    parser.add_argument("--text-paired", type=Path, help="paired parent and child LLaDA summary JSONL")
+    parser.add_argument("--progress", type=Path, help="time-stamped Slurm and artifact coverage snapshot")
     try:
         build(parser.parse_args())
     except (OSError, ValueError, KeyError) as error:
