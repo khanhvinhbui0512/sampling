@@ -42,10 +42,12 @@ class Task:
 
     def values(self, states):
         values = [None] * len(states)
-        partials = {}
+        partials, terminals = {}, {}
         for idx, state in enumerate(states):
             if MASK not in state:
-                values[idx] = float(self.grade(state))
+                if state not in terminals:
+                    terminals[state] = float(self.grade(state))
+                values[idx] = terminals[state]
             elif state in self.initial_values:
                 values[idx] = self.initial_values[state]
             else:
@@ -117,14 +119,11 @@ def diagnostic_families(board, proposal, endings, exact, draws=32):
 
 
 def draw_smc(task, proposal, endings, rng, size, *, particle_rngs=None):
-    """Return distinct successful particles with their multiplicities and the failure count."""
+    """Return the coverage population, its failures and the resampled fidelity population."""
     if particle_rngs is None:
         particle_rngs = [Random(rng.getrandbits(64)) for _ in range(size)]
     states = [task.root] * size
-    initial, = task.values([task.root])
-    if initial == 0:
-        return Counter(), size
-    values = [initial] * size
+    values = [1.0] * size
     log_weights = torch.zeros(size, dtype=torch.float64)
     while True:
         active = [i for i, state in enumerate(states) if state is not None and MASK in state]
@@ -144,7 +143,7 @@ def draw_smc(task, proposal, endings, rng, size, *, particle_rngs=None):
             states[i] = children[choice]
             log_weights[i] += math.log(total) - math.log(values[i])
             values[i] = child_values[choice]
-        if not any(state is not None for state in states):
+        if not any(state is not None and MASK in state for state in states):
             break
         ess = float(log_weights.softmax(0).square().sum().reciprocal())
         if ess < size / 2:
@@ -152,7 +151,13 @@ def draw_smc(task, proposal, endings, rng, size, *, particle_rngs=None):
             states = [states[i] for i in selected]
             values = [values[i] for i in selected]
             log_weights.zero_()
-    return Counter(state for state in states if state is not None), states.count(None)
+    particles = Counter(state for state in states if state is not None)
+    resampled = particles
+    # Systematic resampling at equal weights returns the original population.
+    if particles and not torch.allclose(log_weights, log_weights[0].expand_as(log_weights), rtol=0, atol=1e-12):
+        selected = resampling_indices(log_weights, "systematic").tolist()
+        resampled = Counter(states[i] for i in selected)
+    return particles, states.count(None), resampled
 
 
 class VGBChain:
@@ -168,9 +173,9 @@ class VGBChain:
         self.proposal = proposal
         self.endings = endings
         self.momentum = momentum
-        self.path = [(task.root, task.values([task.root])[0])]
+        self.path = [(task.root, 1.0)]
         self.direction = "down"
-        self.stuck = self.path[0][1] == 0
+        self.stuck = False
 
     def step(self):
         state, current = self.path[-1]
@@ -253,7 +258,7 @@ class CarsStream:
                 # mass in this first visit preserves the joint L2R target law.
                 valid = [p if ok else 0.0 for p, ok in zip(weights, node.allowed)]
                 valid_mass, total = sum(valid), sum(weights)
-                if valid_mass and rng.random() * total < valid_mass:
+                if valid_mass and categorical((valid_mass, total - valid_mass), rng) == 0:
                     token = categorical(valid, rng)
                     _update_trie([*path, (node, token)], rejected=False)
                     return node.states[token], None
@@ -282,56 +287,46 @@ def run_stream(model, board, spec, arm, seed, budgets, endings, exact, learned,
     # The all-mask model row is shared by preparation and all streams, and
     # billed once per stream to represent a standalone sampler's startup cost.
     calls.charge("model_nfe")
-    is_cars = arm.startswith("cars_")
-    is_vgb = arm.startswith("vgb")
+    population = int(arm[3:]) if arm in {"smc4", "smc16"} else 0
     started, stop = perf_counter(), "budget"
     try:
-        cars = CarsStream(task, proposal, endings, arm == "cars_pruning") if is_cars else None
-        chain = VGBChain(task, proposal, endings, arm.startswith("vgb_momentum")) if is_vgb else None
+        cars = CarsStream(task, proposal, endings, arm == "cars_pruning") if arm.startswith("cars_") else None
+        chain = VGBChain(task, proposal, endings, arm == "vgb_momentum") if arm.startswith("vgb") else None
+        if population or arm in {"plugin", "plugin_exclusion"}:
+            _, _, root_weights = weighted_family(task, proposal, endings, task.root)
+            if not any(root_weights):
+                calls.failed += population or 1
+                stop = "zero_mass"
         cache_only = 0
-        window = calls.counts["model_nfe"]
-        while True:
+        while stop == "budget":
             before = calls.counts["model_nfe"]
-            if is_vgb:
-                route = chain.step() if not chain.stuck else None
+            if chain is not None:
+                for _ in range(vgb_steps * board.horizon):
+                    route = chain.step()
+                    if route is not None or chain.stuck:
+                        break
+                calls.record(route)
                 if chain.stuck:
-                    calls.record(None)
                     stop = "zero_mass"
                     break
-                if route is not None or calls.counts["model_nfe"] - window >= vgb_steps * board.horizon:
-                    calls.record(route)
-                    window = calls.counts["model_nfe"]
-            elif is_cars:
+            elif cars is not None:
                 route, status = cars.draw(rng, 4 * board.horizon)
                 if status:
                     stop = status
                     break
                 calls.record(route)
-                cache_only = cache_only + 1 if calls.counts["model_nfe"] == before else 0
-                if cache_only >= CACHE_ONLY_LIMIT:
-                    stop = "cache_only_limit"
-                    break
-            elif arm in {"smc4", "smc16"}:
-                particles, failed = draw_smc(task, proposal, endings, rng, int(arm[3:]))
-                for route, count in particles.items():
-                    calls.record(route, count)
-                if failed:
-                    calls.record(None, failed)
-                if task.initial_values[task.root] == 0:
-                    stop = "zero_mass"
-                    break
+            elif population:
+                calls.record_population(*draw_smc(task, proposal, endings, rng, population))
             elif arm in REFERENCE_ARMS:
                 route = draw_plugin(task, proposal, endings, rng, guided=arm != "l2r_exclusion",
                                     excluded=calls.routes if arm.endswith("_exclusion") else ())
                 calls.record(route)
             else:
                 raise ValueError(f"Unknown arm {arm}.")
-            # A dead guided root can spend no model rows on successive attempts.
-            if not (is_cars or is_vgb) and calls.counts["model_nfe"] == before:
-                stop = "zero_mass"
-                break
+            cache_only = cache_only + 1 if calls.counts["model_nfe"] == before else 0
+            if cache_only >= CACHE_ONLY_LIMIT:
+                stop = "cache_only_limit"
     except BudgetExhausted:
-        if is_cars:
-            calls.fail_at_model_limit()
+        calls.record(None)
     return dict(curve=calls.curves(board, fidelity), counts=calls.counts,
                 wall_seconds=perf_counter() - started, stop=stop)

@@ -23,36 +23,41 @@ def end_distribution(board, proposal):
 class Proposal:
     mask_id = MASK
 
-    def __init__(self, model, board, calls=None):
+    def __init__(self, model, board, calls=None, *, row_counter="model_nfe", cache=True):
         self.model = model
         self.calls = calls
+        self.row_counter = row_counter
+        self.action_cache = {} if cache else None
         self.device = next(model.parameters()).device
         self.grid = torch.tensor([board.features()], device=self.device)
         self.horizon = board.horizon
 
     def logits_batch(self, prompts, states):
         if self.calls is not None:
-            self.calls.charge("model_nfe", len(states))
+            self.calls.charge(self.row_counter, len(states))
         tokens = [tuple(state) + (PAD,) * (MODEL_HORIZON - self.horizon) for state in states]
         tokens = torch.tensor(tokens, device=self.device)
         logits = self.model(self.grid.expand(len(states), -1), tokens)
         return logits[:, :self.horizon].to(device="cpu", dtype=torch.float32)
 
     def action_probs(self, states):
-        rows = []
-        for start in range(0, len(states), 256):
-            batch = states[start:start + 256]
-            if self.calls is not None:
+        states = [tuple(state) for state in states]
+        rows = {} if self.action_cache is None else self.action_cache
+        missing = list(dict.fromkeys(state for state in states if state not in rows))
+        start = 0
+        while start < len(missing):
+            size = 256
+            if self.calls is not None and self.row_counter == "model_nfe":
                 # Spend the remaining affordable rows before the next request fails.
                 room = max(1, self.calls.budgets[-1] - self.calls.counts["model_nfe"])
-                if len(batch) > room:
-                    rows.extend(self.action_probs(batch[:room]))
-                    rows.extend(self.action_probs(batch[room:]))
-                    continue
+                size = min(size, room)
+            batch = missing[start:start + size]
             logits = self.logits_batch([""] * len(batch), batch)
             pos = [state.index(MASK) for state in batch]
-            rows.extend(logits[range(len(batch)), pos, :len(ACTIONS)].double().softmax(-1).tolist())
-        return rows
+            probabilities = logits[range(len(batch)), pos, :len(ACTIONS)].double().softmax(-1).tolist()
+            rows.update(zip(batch, probabilities))
+            start += len(batch)
+        return [rows[state] for state in states]
 
 
 class ExactGuide:
@@ -75,7 +80,7 @@ class ExactGuide:
 @torch.inference_mode()
 def l2r_target(model, board, routes):
     """Compute V* bottom-up on each fixed-ending trie, including the length root."""
-    proposal = Proposal(model, board)
+    proposal = Proposal(model, board, cache=False)
     endings = end_distribution(board, proposal)
     by_end = defaultdict(list)
     for route in routes:
@@ -162,6 +167,7 @@ class Fidelity:
         tv = max(0.0, 1 - sum(min(count / n, self.target[route]) for route, count in routes.items()))
         expected_tv = self.expected_tv(n)
         return dict(collision_pairs=pairs, collision_expected=expected_pairs, collision_p=collision_p,
+                    collision_ratio=pairs / expected_pairs if expected_pairs else None,
                     prefix_chi2=chi2, prefix_chi2_df=df, prefix_chi2_p=chi2_p,
                     prefix_min_expected=min(expected.values()), tv=tv, tv_expected=expected_tv,
                     tv_relative=tv / expected_tv if expected_tv > 0 else None)

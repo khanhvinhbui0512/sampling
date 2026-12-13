@@ -5,7 +5,7 @@
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=8G
-#SBATCH --time=00:30:00
+#SBATCH --time=03:00:00
 #SBATCH --output=/home/%u/data/logs/%x-%j.out
 
 set -euo pipefail

@@ -12,7 +12,7 @@ from torch.nn import functional as F
 
 from ..task import ACTIONS, EOS, MASK, PAD
 from .boards import MODEL_HORIZON, MODEL_SIDE
-from .evaluation import fixed_ending
+from .evaluation import Proposal, fixed_ending
 
 
 class Lookahead:
@@ -25,7 +25,6 @@ class Lookahead:
         self.depth = depth
         self.root = (MASK,) * board.horizon
         self.cache = {}
-        self.transitions = {}
 
     def cell(self, state, pos):
         maze = self.board.maze
@@ -81,10 +80,8 @@ class Lookahead:
                 model_keys.append(key)
                 model_states.append(state)
                 next_states.append(children)
-            missing = list(dict.fromkeys(state for state in model_states if state not in self.transitions))
-            self.transitions.update(zip(missing, self.proposal.action_probs(missing)))
-            for key, state, children in zip(model_keys, model_states, next_states):
-                row = self.transitions[state]
+            rows = self.proposal.action_probs(model_states)
+            for key, row, children in zip(model_keys, rows, next_states):
                 edges[key] = [(row[token], child) for token, child in children]
                 for _, child in edges[key]:
                     if child not in edges:
@@ -98,7 +95,7 @@ class Lookahead:
         values = [mass(key) for key in requested]
         if len(self.cache) > 150_000:
             self.cache.clear()
-            self.transitions.clear()
+            self.proposal.action_cache.clear()
         return values
 
 
@@ -162,19 +159,25 @@ class PotentialSpec:
             return Learned(board, learned[self.samples])
         if self.name == "exact":
             return exact.values
+        if self.name == "const":
+            return lambda states: [1.0] * len(states)
         if self.name.startswith("lookahead"):
-            return Lookahead(board, proposal, endings, self.depth)
+            # Keep verifier work out of the sampler's proposal budget and cache.
+            unbilled = Proposal(proposal.model, board, proposal.calls, row_counter="lookahead_rows")
+            return Lookahead(board, unbilled, endings, self.depth)
         return Noisy(board, exact, self.sigma, self.q)
 
 
 LEARNED_SIZES = (1_000, 10_000, 100_000)
 EXACT = PotentialSpec("exact")
-PILOT_POTENTIALS = (EXACT, PotentialSpec("lookahead-2", depth=2),
+CONST = PotentialSpec("const")
+PILOT_LOOKAHEAD_TIMING = PotentialSpec("lookahead-8", depth=8)
+PILOT_POTENTIALS = (EXACT, CONST, PotentialSpec("lookahead-2", depth=2), PILOT_LOOKAHEAD_TIMING,
                     PotentialSpec("noisy-s1-q0", sigma=1.0),
                     PotentialSpec("noisy-s1-q0.2", sigma=1.0, q=0.2),
                     PotentialSpec("learned-10000", samples=10_000))
 FULL_POTENTIALS = (
-    EXACT,
+    EXACT, CONST,
     *(PotentialSpec(f"lookahead-{h}", depth=h) for h in (0, 1, 2, 4, 8)),
     *(PotentialSpec(f"noisy-s{s:g}-q{q:g}", sigma=s, q=q)
       for s in (0.25, 0.5, 1, 2) for q in (0, 0.05, 0.2)),
@@ -198,7 +201,8 @@ def auc_score(values, positives):
 
 def potential_error(predict, families):
     """Families are (base probabilities, children, V*, is_terminal) at sampled parents."""
-    epsilon, comparisons, auc_sum, false_zeros, positives = [], 0, 0.0, 0, 0
+    epsilon, mismatch = [], []
+    comparisons, auc_sum, false_zeros, positives = 0, 0.0, 0, 0
     all_exact, all_values = [], []
     states = list(dict.fromkeys(state for _, children, _, terminal in families
                                 if not terminal for state in children))
@@ -214,6 +218,12 @@ def potential_error(predict, families):
         # Zero proposal mass means the approximate sampler terminates here.
         epsilon.append(float(np.abs(true_weights - estimated / estimated.sum()).sum() / 2)
                        if estimated.any() else 1.0)
+        # Remove missing true mass before comparing the relative sibling weights.
+        retained = (true_weights == 0) | (estimated > 0)
+        remaining = true_weights[retained]
+        if remaining.any():
+            mismatch.append(float(np.abs(remaining / remaining.sum()
+                                         - estimated[retained] / estimated.sum()).sum() / 2))
         if terminal:
             continue
         feasible = exact > 0
@@ -231,6 +241,7 @@ def potential_error(predict, families):
     if len(truth_ranks) and np.ptp(truth_ranks) and np.ptp(guide_ranks):
         spearman = (1.0 if np.array_equal(truth_ranks, guide_ranks)
                     else float(np.corrcoef(truth_ranks, guide_ranks)[0, 1]))
-    return dict(epsilon=float(np.mean(epsilon)), sibling_auc=auc_sum / comparisons if comparisons else None,
+    return dict(epsilon=float(np.mean(epsilon)), epsilon_mis=float(np.mean(mismatch)) if mismatch else None,
+                epsilon_mis_parents=len(mismatch), sibling_auc=auc_sum / comparisons if comparisons else None,
                 child_false_zero_rate=false_zeros / positives if positives else None,
                 spearman=spearman, parents=len(epsilon), sibling_pairs=comparisons, positive_children=positives)

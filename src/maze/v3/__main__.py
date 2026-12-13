@@ -15,15 +15,15 @@ from time import perf_counter
 
 import torch
 
+from . import PROTOCOL, unit_potentials
 from .accounting import WEIGHTS
 from .boards import SIDES, board_record, make_boards, unpack_board
 from .evaluation import Fidelity, Proposal, l2r_target
-from .potentials import FULL_POTENTIALS, PILOT_POTENTIALS, PotentialSpec, potential_error
+from .potentials import FULL_POTENTIALS, PILOT_LOOKAHEAD_TIMING, PILOT_POTENTIALS, PotentialSpec, potential_error
 from .samplers import CONTROL_ARMS, GUIDED_ARMS, REFERENCE_ARMS, diagnostic_families, run_stream
 from .training import SEEDS, load_checkpoint, prepare_checkpoints
 
 
-PROTOCOL = "maze-v3-r1"
 BUDGET_MULTIPLIERS = (2, 8, 32, 128)
 BOARD_SEED = 20261214
 REPO = Path(__file__).resolve().parents[3]
@@ -69,9 +69,12 @@ def artifact_lock(path):
 
 
 def source_code_hash():
-    shared = ("algorithms/algorithm_utils.py", "algorithms/cars.py", "algorithms/smc.py",
+    runtime = ("__init__.py", "__main__.py", "accounting.py", "boards.py", "evaluation.py",
+               "potentials.py", "samplers.py", "training.py")
+    shared = ("algorithms/algorithm_utils.py", "algorithms/cars.py", "algorithms/diffusion_baselines.py",
+              "algorithms/smc.py",
               "algorithms/vgb_candidates.py", "algorithms/vgb_terminal.py", "maze/task.py", "maze/model.py")
-    files = [*(REPO / "src/maze/v3").glob("*.py"), *(REPO / "src" / name for name in shared)]
+    files = [*(REPO / "src/maze/v3" / name for name in runtime), *(REPO / "src" / name for name in shared)]
     digest = sha256()
     for path in sorted(files):
         digest.update(path.relative_to(REPO).as_posix().encode() + b"\0")
@@ -81,16 +84,25 @@ def source_code_hash():
 
 def source_revision():
     if (REPO / ".git").exists() and shutil.which("git"):
-        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True)
-        status = subprocess.check_output(
-            ["git", "--no-optional-locks", "status", "--porcelain"], cwd=REPO, text=True,
-        )
-        return dict(commit=commit.strip(), dirty=bool(status.strip()))
-    path = REPO / "SOURCE_COMMIT"
-    return dict(source_commit_file=path.read_text().strip())
+        try:
+            commit = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=REPO, text=True, stderr=subprocess.DEVNULL,
+            )
+            status = subprocess.check_output(
+                ["git", "--no-optional-locks", "status", "--porcelain"],
+                cwd=REPO, text=True, stderr=subprocess.DEVNULL,
+            )
+            return dict(commit=commit.strip(), dirty=bool(status.strip()))
+        except (OSError, subprocess.CalledProcessError, UnicodeError):
+            pass
+    try:
+        revision = (REPO / "SOURCE_COMMIT").read_text().strip()
+    except (OSError, UnicodeError):
+        revision = ""
+    return dict(source_commit_file=revision or "unknown")
 
 
-def arm_metadata(pilot):
+def arm_metadata():
     labels = {
         "plugin": ("Plug-in", "#555555"),
         "plugin_exclusion": ("Plug-in + exclusion", "#333333"),
@@ -105,13 +117,9 @@ def arm_metadata(pilot):
     arms = {}
     for arm in (*CONTROL_ARMS, *GUIDED_ARMS):
         label, color = labels[arm]
-        if pilot and arm.startswith("vgb"):
-            arms[f"{arm}_2h"] = dict(label=f"{label} (2H)", color=color, max_steps_h=2)
-            arms[f"{arm}_8h"] = dict(label=f"{label} (8H)", color=color, max_steps_h=8)
-        else:
-            arms[arm] = dict(label=label, color=color, max_steps_h=8 if arm.startswith("vgb") else None)
-    for arm, row in arms.items():
-        row.update(exclusion=arm.endswith("_exclusion"), reference=arm in REFERENCE_ARMS)
+        arms[arm] = dict(label=label, color=color, max_steps_h=8 if arm.startswith("vgb") else None,
+                         particles=int(arm[3:]) if arm.startswith("smc") else 0,
+                         exclusion=arm.endswith("_exclusion"), reference=arm in REFERENCE_ARMS)
     return arms
 
 
@@ -126,10 +134,14 @@ def prepare(root, pilot, steps, device):
     manifest_path = out / "manifest.json"
     with artifact_lock(out / ".prepare.lock"):
         if not manifest_path.exists():
+            arms = arm_metadata()
             manifest = dict(**config, preparation_key=key, source=source_revision(),
                             board_seed=BOARD_SEED, checkpoints=list(SEEDS), draws=[0] if pilot else [0, 1],
                             budget_multipliers=list(BUDGET_MULTIPLIERS), verifier_weights=list(WEIGHTS),
-                            arms=arm_metadata(pilot), boards=[])
+                            arms=arms, boards=[], potential_arms={
+                                spec.name: [arm for arm in arms if not (spec.samples and arm == "cars_pruning")]
+                                for spec in specs
+                            })
             (out / "boards").mkdir(exist_ok=True)
             for side in SIDES:
                 count = (8 if side == 10 else 1) if pilot else 64
@@ -142,6 +154,9 @@ def prepare(root, pilot, steps, device):
                         write_json(out / file, record)
                         manifest["boards"].append(dict(board=board.key, side=side, file=file, horizon=board.horizon,
                                                        n_valid=board.n_valid))
+            if pilot:
+                board = next(entry["board"] for entry in manifest["boards"] if entry["side"] == 15)
+                manifest["timing_unit"] = dict(potential=PILOT_LOOKAHEAD_TIMING.name, board=board, checkpoint=SEEDS[0])
             write_json(manifest_path, manifest)
         sizes = sorted({spec.samples for spec in specs if spec.samples})
         with stage("prepare_checkpoints"):
@@ -166,13 +181,14 @@ def evaluate_unit(prepared, manifest, entry, checkpoint, checkpoint_data, stage)
         proposal = Proposal(model, board)
         families = list(diagnostic_families(board, proposal, endings, guide))
     controls, rows = {}, []
-    for parameters in manifest["potentials"]:
+    for parameters in unit_potentials(manifest, entry["board"], checkpoint):
         spec = PotentialSpec(**parameters)
         with stage("potential_error", potential=spec.name, **context):
             error = potential_error(spec.bind(board, proposal, endings, guide, learned), families)
         for draw in manifest["draws"]:
             seed = stream_seed(checkpoint, entry["board"], draw)
-            for arm, options in manifest["arms"].items():
+            for arm in manifest["potential_arms"][spec.name]:
+                options = manifest["arms"][arm]
                 keys = dict(arm=arm, potential=spec.name, draw=draw, **context)
                 reused = (draw, arm) in controls
                 if reused:

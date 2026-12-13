@@ -1,4 +1,4 @@
-"""Summarize the complete grid and plot gain over plain plug-in by board size."""
+"""Plot coverage gains, fidelity and throughput for the complete revision-2 grid."""
 
 import argparse
 import csv
@@ -8,13 +8,17 @@ from pathlib import Path
 
 import numpy as np
 
+from . import PROTOCOL, unit_potentials
+
 
 PLUGIN = "plugin"
 METRICS = ("distinct", "coverage", "duplicate_share", "failure_share",
-           "model_nfe", "value_calls", "terminal_checks", "spent", "valid", "failed",
-           "collision_pairs", "collision_expected", "collision_p", "prefix_chi2", "prefix_chi2_df",
-           "prefix_chi2_p", "prefix_min_expected", "tv", "tv_expected", "tv_relative")
-ERROR_METRICS = ("epsilon", "sibling_auc", "child_false_zero_rate", "spearman", "validation_auc")
+           "model_nfe", "value_calls", "lookahead_rows", "terminal_checks", "spent", "valid", "failed",
+           "valid_per_nfe", "fidelity_n", "collision_pairs", "collision_expected", "collision_ratio", "collision_p",
+           "prefix_chi2", "prefix_chi2_df", "prefix_chi2_p", "prefix_min_expected",
+           "tv", "tv_expected", "tv_relative")
+ERROR_METRICS = ("epsilon", "epsilon_mis", "epsilon_mis_parents", "sibling_auc",
+                 "child_false_zero_rate", "spearman", "validation_auc")
 
 
 def load(inputs):
@@ -23,6 +27,8 @@ def load(inputs):
     for source in inputs:
         directory = source.parent.parent if source.is_file() else source
         candidate = json.loads((directory / "manifest.json").read_text())
+        if candidate.get("protocol") != PROTOCOL:
+            raise ValueError(f"Expected a {PROTOCOL} result manifest in {directory}")
         if manifest is not None and manifest != candidate:
             raise ValueError(f"Result manifest differs: {source}")
         manifest = candidate
@@ -37,9 +43,10 @@ def load(inputs):
                     raise ValueError(f"Duplicate result {key} in {path}")
                 rows[key] = row
     expected = {
-        (spec["name"], arm, entry["board"], checkpoint, draw)
-        for spec in manifest["potentials"] for arm in manifest["arms"] for entry in manifest["boards"]
-        for checkpoint in manifest["checkpoints"] for draw in manifest["draws"]
+        (spec["name"], arm, board, checkpoint, draw)
+        for board in (entry["board"] for entry in manifest["boards"]) for checkpoint in manifest["checkpoints"]
+        for spec in unit_potentials(manifest, board, checkpoint) for arm in manifest["potential_arms"][spec["name"]]
+        for draw in manifest["draws"]
     }
     missing, unexpected = expected - rows.keys(), rows.keys() - expected
     if missing or unexpected:
@@ -68,11 +75,15 @@ def summarize(manifest, rows, weight, replicates, seed):
     budgets = manifest["budget_multipliers"]
     expected = {(cost, budget) for cost in manifest["verifier_weights"] for budget in budgets}
     curves, metrics = {}, defaultdict(lambda: defaultdict(list))
+    units = defaultdict(lambda: defaultdict(list))
     for key, row in rows.items():
         points = {(point["verifier_weight"], point["budget_h"]): point for point in row["curve"]}
         if points.keys() != expected or len(points) != len(row["curve"]):
             raise ValueError(f"Incomplete or duplicate budget curve for {key}")
-        curves[key] = tuple(points[weight, b]["distinct"] for b in budgets)
+        curves[key] = np.array([points[weight, b]["distinct"] for b in budgets])
+        potential, arm, board, checkpoint, draw = key
+        if arm == PLUGIN:
+            units[row["side"], potential][board].append((checkpoint, draw))
         for budget in budgets:
             group = metrics[(row["side"], *key[:2], budget)]
             for metric in METRICS:
@@ -81,27 +92,31 @@ def summarize(manifest, rows, weight, replicates, seed):
                   **{metric: mean_present(values[metric]) for metric in METRICS})
              for (side, potential, arm, budget), values in sorted(metrics.items())]
     rng = np.random.default_rng(seed)
-    output = []
-    for side in sorted({entry["side"] for entry in manifest["boards"]}):
-        boards = [entry["board"] for entry in manifest["boards"] if entry["side"] == side]
-        repeated = [(c, d) for c in manifest["checkpoints"] for d in manifest["draws"]]
-        indices = rng.integers(0, len(boards), size=(replicates, len(boards)))
-        for spec in manifest["potentials"]:
-            potential = spec["name"]
-            plugin = np.array([[curves[(potential, PLUGIN, b, *rep)] for rep in repeated] for b in boards])
-            error = np.mean([rows[potential, PLUGIN, b, c, manifest["draws"][0]]["error"]["epsilon"]
-                             for b in boards for c in manifest["checkpoints"]])
-            for arm in manifest["arms"]:
-                if arm == PLUGIN:
-                    continue
-                outcomes = np.array([[curves[(potential, arm, b, *rep)] for rep in repeated] for b in boards])
-                difference = (outcomes - plugin).mean(axis=1)
-                for col, budget in enumerate(budgets):
-                    delta = difference[:, col]
-                    low, high = np.quantile(delta[indices].mean(axis=1), [0.025, 0.975])
-                    output.append(dict(side=side, potential=potential, arm=arm, budget_h=budget,
-                                       verifier_weight=weight, epsilon=float(error), gain=float(delta.mean()),
-                                       ci95_low=float(low), ci95_high=float(high), paired_boards=len(boards)))
+    output, board_samples = [], {}
+    errors = {(row["side"], row["potential"]): row for row in potential_table(manifest, rows)}
+    for (side, potential), repeats in sorted(units.items()):
+        boards = tuple(sorted(repeats))
+        if boards not in board_samples:
+            board_samples[boards] = rng.integers(0, len(boards), size=(replicates, len(boards)))
+        indices = board_samples[boards]
+        error = errors[side, potential]
+        for arm in manifest["potential_arms"][potential]:
+            def board_gain(spec, board):
+                return np.mean([curves[(spec, arm, board, *rep)] - curves[(spec, PLUGIN, board, *rep)]
+                                for rep in repeats[board]], axis=0)
+
+            gain = np.array([board_gain(potential, board) for board in boards])
+            change = gain - np.array([board_gain("exact", board) for board in boards])
+            intervals = np.quantile(gain[indices].mean(axis=1), [0.025, 0.975], axis=0)
+            change_intervals = np.quantile(change[indices].mean(axis=1), [0.025, 0.975], axis=0)
+            for col, budget in enumerate(budgets):
+                output.append(dict(side=side, potential=potential, arm=arm, budget_h=budget, verifier_weight=weight,
+                                   epsilon=error["epsilon"], epsilon_mis=error["epsilon_mis"],
+                                   gain=float(gain[:, col].mean()),
+                                   ci95_low=float(intervals[0, col]), ci95_high=float(intervals[1, col]),
+                                   gain_change=float(change[:, col].mean()),
+                                   gain_change_ci95_low=float(change_intervals[0, col]),
+                                   gain_change_ci95_high=float(change_intervals[1, col]), paired_boards=len(boards)))
     return output, means
 
 
@@ -112,45 +127,84 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
-def plot(path, summaries, manifest, side, weight):
+def plot(path, summaries, means, manifest, side, weight, *, flips):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
     from matplotlib.lines import Line2D
 
-    fig = Figure(figsize=(12, 8.6))
+    budgets, arms = manifest["budget_multipliers"], manifest["arms"]
+    potentials = {spec["name"] for spec in manifest["potentials"] if (spec["q"] > 0) == flips}
+    x_key = "epsilon_mis" if flips else "epsilon"
+    points_by_arm = defaultdict(list)
+    for row in summaries:
+        if row["side"] == side and row["potential"] in potentials and row[x_key] is not None:
+            points_by_arm[row["budget_h"], row["arm"]].append(row)
+    metrics = {(row["budget_h"], row["arm"], row["potential"]): row for row in means if row["side"] == side}
+
+    fig = Figure(figsize=(15, 11.5))
     FigureCanvasAgg(fig)
-    axes = fig.subplots(2, 2, squeeze=False).ravel()
-    arms = manifest["arms"]
-    markers = {"exact": "o", "lookahead": "^", "noisy": "s", "learned": "D"}
-    for axis, budget in zip(axes, manifest["budget_multipliers"]):
-        axis.axhline(0, color=arms[PLUGIN]["color"], linewidth=0.8)
+    panels = (
+        ("Gain over plug-in", "gain", "ci95_low", "ci95_high", 0),
+        ("Change in gain from ε = 0", "gain_change", "gain_change_ci95_low", "gain_change_ci95_high", 0),
+        ("Collision ratio", "collision_ratio", None, None, 1),
+        ("Valid outputs per model NFE", "valid_per_nfe", None, None, None),
+    )
+    axes = fig.subplots(len(budgets), len(panels), squeeze=False)
+    families = {"exact": ("Exact", "o"), "const": ("Constant", "P"), "lookahead": ("Lookahead", "^"),
+                "noisy": ("Noisy", "s"), "learned": ("Learned", "D")}
+    reference_lines = {PLUGIN: "-", "plugin_exclusion": "--", "l2r_exclusion": ":"}
+    shown_families = set()
+    for row_axes, budget in zip(axes, budgets):
+        masked = []
         for arm, options in arms.items():
-            points = sorted((row for row in summaries
-                             if row["side"] == side and row["budget_h"] == budget and row["arm"] == arm),
-                            key=lambda row: row["epsilon"])
+            if budget < options["particles"]:
+                masked.append(f"N={options['particles']}")
+                continue
+            points = sorted(points_by_arm[budget, arm], key=lambda row: row[x_key])
             color = options["color"]
-            if options["reference"] and points:
-                axis.plot([row["epsilon"] for row in points], [row["gain"] for row in points],
-                          color=color, linewidth=1, linestyle="--" if arm == "plugin_exclusion" else ":")
-            for row in points:
-                x, gain = row["epsilon"], row["gain"]
-                family = row["potential"].split("-", 1)[0]
-                axis.vlines(x, row["ci95_low"], row["ci95_high"], color=color, linewidth=1, alpha=0.60)
-                marker = "x" if options["max_steps_h"] == 2 else markers[family]
-                axis.scatter(x, gain, color=color, marker=marker, s=22, alpha=0.85)
-        axis.set(title=f"Budget {budget}H", xlabel="Mean sibling TV (ε)", ylabel="Gain in distinct valid routes")
-        axis.grid(axis="y", alpha=0.19)
+            for axis, (_, metric, low, high, _) in zip(row_axes, panels):
+                xs, ys = [], []
+                for row in points:
+                    potential = row["potential"]
+                    value = row[metric] if low else metrics[budget, arm, potential][metric]
+                    if value is None:
+                        continue
+                    x = row[x_key]
+                    xs.append(x)
+                    ys.append(value)
+                    family = potential.split("-", 1)[0]
+                    shown_families.add(family)
+                    if low:
+                        axis.vlines(x, row[low], row[high], color=color, linewidth=0.9, alpha=0.60)
+                    axis.scatter(x, value, color=color, marker=families[family][1], s=22, alpha=0.85)
+                if options["reference"] and xs:
+                    axis.plot(xs, ys, color=color, linewidth=0.8, linestyle=reference_lines[arm], alpha=0.7)
+        row_axes[0].set_ylabel(f"{budget}H · distinct routes")
+        row_axes[1].set_ylabel("Distinct routes")
+        if masked:
+            label = f"SMC ({', '.join(masked)})\nno complete population"
+            row_axes[0].text(0.02, 0.98, label, transform=row_axes[0].transAxes, va="top", fontsize=8,
+                             bbox=dict(facecolor="white", edgecolor="none", alpha=0.85))
+        for axis, (_, _, _, _, baseline) in zip(row_axes, panels):
+            if baseline is not None:
+                axis.axhline(baseline, color="#777777", linewidth=0.7, zorder=0)
+            axis.grid(axis="y", alpha=0.19)
+    for axis, (title, _, _, _, _) in zip(axes[0], panels):
+        axis.set_title(title)
+    for axis in axes[-1]:
+        axis.set_xlabel(r"Conditional sibling TV ($\epsilon_{\mathrm{mis}}$)" if flips else "Mean sibling TV (ε)")
     methods = [
-        Line2D([], [], color=row["color"], label=row["label"],
-               marker="x" if row["max_steps_h"] == 2 else "" if row["reference"] else "o",
-               linestyle=("-" if arm == PLUGIN else "--" if arm == "plugin_exclusion" else ":")
-               if row["reference"] else "")
+        Line2D([], [], color=row["color"], label=row["label"], linestyle=reference_lines.get(arm, "-"))
         for arm, row in arms.items()
     ]
-    fig.tight_layout(rect=(0, 0.12, 1, 0.95))
-    fig.legend(handles=methods, loc="lower center", ncol=4, frameon=False)
+    markers = [Line2D([], [], color="#555555", label=label, marker=marker, linestyle="")
+               for family, (label, marker) in families.items() if family in shown_families]
+    fig.tight_layout(rect=(0, 0.10, 1, 0.95))
+    fig.legend(handles=methods, loc="lower center", bbox_to_anchor=(0.5, 0.045), ncol=5, frameon=False)
+    fig.legend(handles=markers, loc="lower center", ncol=5, frameon=False)
     cost = f"adjusted cost (cᵥ={weight:g})" if weight else "model NFE"
-    fig.suptitle(f"{side}×{side} boards · gain over plug-in at matched {cost} · paired 95% intervals")
+    group = "q > 0" if flips else "q = 0"
+    fig.suptitle(f"{side}×{side} boards · {group} · {cost} · paired 95% intervals for coverage gains")
     fig.savefig(path, dpi=180)
 
 
@@ -173,7 +227,9 @@ def main():
         write_csv(args.output_dir / f"gains-{suffix}.csv", gain)
         write_csv(args.output_dir / f"metrics-{suffix}.csv", means)
         for side in sides:
-            plot(args.output_dir / f"gain-over-plugin-{side}-{suffix}.png", gain, manifest, side, weight)
+            for flips, group in ((False, "q0"), (True, "q-positive")):
+                plot(args.output_dir / f"gain-over-plugin-{side}-{suffix}-{group}.png",
+                     gain, means, manifest, side, weight, flips=flips)
 
 
 if __name__ == "__main__":
