@@ -4,7 +4,7 @@ py="$HOME/data/envs/mdmvgb/bin/python"
 source jobs/_timing.sh
 
 export OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 PYTHONDONTWRITEBYTECODE=1 TOKENIZERS_PARALLELISM=false
-export HF_HOME="$HOME/data/hf_cache"
+export HF_HOME="$(realpath -m "${MATH_HF_CACHE:-${HF_HOME:-$HOME/data/hf_cache}}")"
 export HF_HUB_CACHE="$HF_HOME/hub" HF_MODULES_CACHE="$HF_HOME/modules"
 export HF_HUB_DISABLE_XET=1 HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DOWNLOAD_TIMEOUT=120
 unset TRANSFORMERS_CACHE HF_HUB_ENABLE_HF_TRANSFER
@@ -28,15 +28,18 @@ timing_dir() {
 
 offline() {
     export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1
+}
+
+sampling_setup() {
+    offline
     assets=$(realpath "${MATH_ASSETS:?Set MATH_ASSETS to the B0 job output directory}")
     length=${MATH_LENGTH:-256}
     draws=${MATH_DRAWS:-16}
     shards=${MATH_SHARDS:-20}
-    model=${MATH_MODEL:-base}
-    paper=()
-    if [[ -n ${MATH_PAPER_ACCURACY:-} ]]; then
-        paper+=(--paper-accuracy "$MATH_PAPER_ACCURACY")
-    fi
+}
+
+require_timing() {
+    timing=$(realpath "${MATH_TIMING:?Set MATH_TIMING to the pilot timing.json for the evaluation length}")
 }
 
 sample_stage() {
@@ -44,5 +47,5 @@ sample_stage() {
     shift 2
     timing_dir "$out/shard-$shard"
     stage "$label" in_repo "$py" -u -m src.text.math.run "$mode" --assets "$assets" --out "$out" \
-        --shard "$shard" --shards "$shards" --length "$length" --draws "$draws" --model "$model" "$@"
+        --shard "$shard" --shards "$shards" --length "$length" --draws "$draws" "$@"
 }

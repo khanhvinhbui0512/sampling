@@ -12,24 +12,28 @@
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
 source src/text/math/common.sh
-offline
-verifier=$(realpath "${MATH_VERIFIER:?Set MATH_VERIFIER to the trained verifier.pt}")
-case "${1:?Choose calibrate, oracle or repeat}" in
+sampling_setup
+case "${1:?Choose calibrate or oracle}" in
     calibrate)
-        model=base
-        draws=${MATH_CALIBRATION_DRAWS:-2}
-        sample_stage "B3 V_MC and learned calibration" calibrate --verifier "$verifier" \
-            --budget "${MATH_ROLLOUT_NFE:-64}" --mc-steps "${MATH_MC_STEPS:-16}" \
-            --oracle-steps "${MATH_ORACLE_STEPS:-3}"
+        draws=${MATH_CALIBRATION_DRAWS:-4}
+        read -r -a value_paths <<< "${MATH_VALUES:?Set MATH_VALUES to the space-delimited trained value.pt paths}"
+        extra=()
+        for path in "${value_paths[@]}"; do
+            extra+=(--value "$(realpath "$path")")
+        done
+        if [[ -n ${MATH_PRM:-} ]]; then
+            extra+=(--prm "$MATH_PRM")
+        fi
+        sample_stage "B3 V_MC calibration by reward-model scale" calibrate \
+            --budget "${MATH_ROLLOUT_NFE:-32}" --mc-steps "${MATH_MC_STEPS:-8}" "${extra[@]}"
         ;;
     oracle)
-        model=base
-        sample_stage "B3 matched-budget oracle and controls" oracle --verifier "$verifier" \
-            --oracle-steps "${MATH_ORACLE_STEPS:-3}"
+        require_timing
+        value=$(realpath "${MATH_VALUE:?Set MATH_VALUE to the trained value.pt for the short-walk control}")
+        draws=${MATH_ORACLE_DRAWS:-4}
+        sample_stage "B3 oracle VGB and paired short learned walk" oracle --value "$value" --timing "$timing" \
+            --budget "${MATH_BUDGET:-$length}" --mc-steps "${MATH_MC_STEPS:-8}" \
+            --oracle-walks "${MATH_ORACLE_WALKS:-4}"
         ;;
-    repeat)
-        model=instruct
-        sample_stage "B3 Instruct repeat" repeat --verifier "$verifier"
-        ;;
-    *) echo "Choose calibrate, oracle or repeat." >&2; exit 2 ;;
+    *) echo "Choose calibrate or oracle." >&2; exit 2 ;;
 esac

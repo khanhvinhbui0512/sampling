@@ -1,9 +1,8 @@
-"""Run one resumable problem shard of the LLaDA MATH experiment."""
+"""Run one resumable problem shard of the Base MATH experiment."""
 
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import time
 
@@ -12,80 +11,111 @@ import torch
 from ..assets import verify_weights
 from ..experiment import atomic_text, source_digest
 from ..llada_pilot import load_model
-from .data import digest, read_rows, seed_for, stratified, write_rows
-from .decoder import (BASELINES, BLOCK, MC_DRAWS, ORACLE_REMASK, ORACLE_STEPS, RATIOS, VALUES_PER_MOVE,
-                      MathHarness, decode, mc_value)
+from .backbone import MathHarness, benchmark
+from .compute import clock
+from .data import BASE, SEED, digest, read_rows, seed_for, stratified, write_rows
+from .decoder import BASELINES, BLOCK, MC_DRAWS, MC_STEPS, ORACLE_WALKS, RATIOS, decode, mc_value
 from .grading import GRADER, correct, reasoning_key
 from .prompt import encode
 
-INSTRUCT_REVISION = "08b83a6feb34df1a6011b80c3c00c7563e963b07"
-DATASETS = {"baseline": "eval200", "guided": "eval200", "repeat": "eval200",
-            "oracle": "oracle50", "calibrate": "oracle50", "rollout": "train", "pilot": "pilot10"}
+DATASETS = dict(baseline="eval200", guided="eval200", oracle="oracle50", calibrate="oracle50",
+                rollout="train", pilot="pilot10")
 
 
-def resolve_checkpoint(assets, kind):
-    if kind == "base":
-        return verify_weights(Path(assets["base_checkpoint"]))
-    cache = Path(os.environ["HF_HOME"])
-    snapshot = cache / "hub/models--GSAI-ML--LLaDA-8B-Instruct/snapshots" / INSTRUCT_REVISION
-    return verify_weights(Path(os.getenv("MATH_INSTRUCT_CHECKPOINT") or snapshot))
+def write_json(path, value):
+    atomic_text(path, json.dumps(value, indent=2, allow_nan=False) + "\n")
+
+
+def read_json(path):
+    return json.loads(path.read_text())
+
+
+def prompt_digest(prompt):
+    return hashlib.sha256(json.dumps(prompt.tolist()).encode()).hexdigest()
+
+
+def freeze(path, metadata):
+    if path.exists():
+        if read_json(path) != metadata:
+            raise ValueError(f"Protocol changed in {path.parent}. Use a fresh run ID.")
+    else:
+        write_json(path, metadata)
+
+
+def asset_cases(assets, name, manifest):
+    path = assets / f"{name}.jsonl"
+    if digest(path) != manifest["files"][path.name]:
+        raise ValueError(f"{path} differs from the asset manifest.")
+    return read_rows(path)
+
+
+def load_assets(assets):
+    manifest = read_json(assets / "assets.json")
+    if manifest.get("base_model") != BASE:
+        raise ValueError("Expected a frozen LLaDA-8B-Base snapshot from the Base-only B0 asset job.")
+    return manifest, verify_weights(Path(manifest["base_checkpoint"]))
+
+
+def train_cases(cases, heldout, size, seed):
+    seen = {" ".join(row["problem"].split()) for row in heldout}
+    eligible = []
+    for row in cases:
+        text = " ".join(row["problem"].split())
+        if row["reference_available"] and text not in seen:
+            eligible.append(row)
+            seen.add(text)
+    return stratified(eligible, size, seed)
 
 
 def arms(mode, budget):
-    base = [(policy, 0) for policy in BASELINES]
-    guided = [(policy, cap) for policy in ("vgb", "vgb_momentum") for cap in (budget // 4, budget // 2)]
-    return {
-        "baseline": base, "guided": guided, "repeat": base + guided,
-        "oracle": [("base", 0), ("vgb", budget // 2), ("vgb_short", budget // 2),
-                   ("vgb_oracle", budget // 2), ("vgb_oracle_constant", budget // 2)],
-        "pilot": [("base", 0), ("tlc", 0)],
-    }.get(mode, [])
+    splits = (budget // 4, budget // 2)
+    if mode == "baseline":
+        return [[arm, 0] for arm in BASELINES]
+    if mode == "guided":
+        return [["bon", 0]] + [[arm, cap] for arm in ("vgb", "vgb_momentum") for cap in splits]
+    if mode == "oracle":
+        return [[arm, cap] for arm in ("vgb_oracle", "vgb_short") for cap in splits]
+    if mode == "pilot":
+        return [["base", 0], ["tlc", 0]]
+    return []
 
 
 def code_digest():
-    paths = sorted(Path(__file__).parent.glob("*.py"))
-    paths.append(Path(__file__).resolve().parents[2] / "qm9" / "verifier.py")
     sha = hashlib.sha256(source_digest().encode())
-    for path in paths:
+    for path in sorted(Path(__file__).parent.glob("*.py")):
         if path.name != "test_math.py":
             sha.update(path.name.encode() + b"\0" + path.read_bytes())
     return sha.hexdigest()
 
 
-def expected_rows(plan):
-    if plan["arms"]:
-        return {(arm, cap, draw) for arm, cap in plan["arms"] for draw in range(plan["draws"])}
-    if plan["mode"] == "calibrate":
-        return {(ratio, draw) for ratio in RATIOS for draw in range(plan["draws"])}
-    return set(range(plan["draws"]))
-
-
 def check_task(path, problem_id, plan):
     rows = read_rows(path)
+    draws = range(plan["draws"])
     if plan["arms"]:
+        expected = {(arm, cap, draw) for arm, cap in plan["arms"] for draw in draws}
         keys = [(row["arm"], row["search_cap"], row["draw"]) for row in rows]
-        if any(row["model_nfe"] != plan["budget"] for row in rows):
-            raise ValueError(f"Unmatched denoiser cost in {path}")
+        if any(row["model_nfe"] - row["oracle_nfe"] != plan["budget"] for row in rows):
+            raise ValueError(f"Unmatched denoiser ledger in {path}")
     elif plan["mode"] == "calibrate":
+        expected = {(ratio, draw) for ratio in RATIOS for draw in draws}
         keys = [(row["mask_ratio"], row["draw"]) for row in rows]
     else:
+        expected = set(draws)
         keys = [row["draw"] for row in rows]
-    if (set(keys) != expected_rows(plan) or len(keys) != len(set(keys))
-            or any(row["id"] != problem_id for row in rows)):
+    if (set(keys) != expected or len(keys) != len(set(keys)) or any(row["id"] != problem_id for row in rows)):
         raise ValueError(f"Incomplete or mismatched task in {path}")
     return rows
 
 
 def completed_shards(root):
-    plans = sorted(root.glob("shard-*/plan.json"))
-    if not plans:
+    paths = sorted(root.glob("shard-*/plan.json"))
+    if not paths:
         raise FileNotFoundError(f"No shard plans in {root}")
-    first = json.loads(plans[0].read_text())
-    protocol = first["protocol"]
+    protocol = read_json(paths[0])["protocol"]
     expected = set(range(protocol["shards"]))
     seen_ids = set()
-    for path in plans:
-        run = json.loads(path.read_text())
+    for path in paths:
+        run = read_json(path)
         if run["protocol"] != protocol or run["shard"] not in expected:
             raise ValueError(f"Shard protocol or index mismatch in {path}")
         expected.remove(run["shard"])
@@ -98,104 +128,112 @@ def completed_shards(root):
         raise ValueError(f"Incomplete run in {root}, missing shards {sorted(expected)}")
 
 
-def snapshots(model, tokenizer, prompt, mask_id, example, plan, seed, block_size):
-    harness = MathHarness(model, tokenizer, prompt, mask_id, plan["budget"])
-    harness.capture_masks = {round(plan["length"] * ratio) for ratio in RATIOS}
-    final, costs = decode(harness, example, "base", plan["length"], seed, block_size=block_size)
-    if harness.capture_masks:
-        raise RuntimeError(f"Base trajectory missed mask counts {harness.capture_masks}")
-    return harness, final, costs
-
-
-def task_rows(model, tokenizer, prompt, mask_id, example, plan, verifier):
+@torch.inference_mode()
+def task_rows(model, tokenizer, prompt, mask_id, example, plan, values, prm):
     answer = example["answer"]
-    length, mode = plan["length"], plan["mode"]
+    length, mode, budget = (plan[key] for key in ("length", "mode", "budget"))
     shared = {key: example[key] for key in ("id", "subject", "level")}
     for draw in range(plan["draws"]):
         seed = seed_for(plan["seed"], example["id"], draw)
         common = dict(shared, draw=draw, seed=seed)
         if mode in ("rollout", "calibrate"):
-            snapshot_block = length if draw % 2 else BLOCK
-            # Both snapshots share the same mask ratios and expose different reveal orders.
-            common["trajectory_block_size"] = snapshot_block
-            harness, final, costs = snapshots(model, tokenizer, prompt, mask_id, example, plan, seed,
-                                              snapshot_block)
+            block = length if draw % 2 else BLOCK
+            harness = MathHarness(model, tokenizer, prompt, mask_id, budget)
+            harness.capture_masks = {round(length * ratio) for ratio in RATIOS}
+            start = clock(harness.device)
+            final, costs = decode(harness, example, "base", length, seed, block_size=block)
+            passed = correct(harness.decode_state(final), answer)
+            seconds = clock(harness.device) - start
+            if harness.capture_masks:
+                raise RuntimeError(f"Base trajectory missed mask counts {harness.capture_masks}")
             states = [harness.snapshots[round(length * ratio)] for ratio in RATIOS]
             if mode == "rollout":
-                eos = tokenizer.eos_token_id
-                text = harness.decode_state(final)
-                yield dict(common, states=states, correct=correct(text, answer), completion=text,
-                           model_nfe=costs["model_nfe"], vocab_size=len(tokenizer),
-                           question_ids=tokenizer(example["problem"], add_special_tokens=False).input_ids,
-                           ended=eos in final)
-            else:
-                scores = verifier.values([example] * len(states), states, harness)
-                for ratio, state, score in zip(RATIOS, states, scores):
-                    per_state = MC_DRAWS * (plan["mc_steps"] + plan["oracle_steps"])
-                    mc = MathHarness(model, tokenizer, prompt, mask_id, per_state)
-                    long_hits = mc_value(mc, state, answer, plan["mc_steps"], seed_for(seed, ratio, "long"))
-                    short_hits = mc_value(mc, state, answer, plan["oracle_steps"], seed_for(seed, ratio, "short"))
-                    yield dict(common, mask_ratio=ratio, state=state, v_hat=score, mc_correct=long_hits,
-                               mc_short_correct=short_hits, mc_draws=MC_DRAWS,
-                               v_mc=long_hits / MC_DRAWS, v_mc_short=short_hits / MC_DRAWS,
-                               mc_nfe=mc.nfe, trajectory_nfe=costs["model_nfe"] if ratio == RATIOS[0] else 0)
+                yield dict(common, states=states, correct=passed, trajectory_block_size=block,
+                           model_nfe=costs["model_nfe"], rollout_seconds=seconds)
+                continue
+            start = clock(harness.device)
+            features = harness.extract(states)
+            feature_seconds = (clock(harness.device) - start) / len(states)
+            scores, score_seconds = {}, {}
+            for name, value in values.items():
+                start = clock(harness.device)
+                scores[name] = value.predict(features)
+                score_seconds[name] = (clock(harness.device) - start) / len(states)
+            if prm is not None:
+                start = clock(harness.device)
+                scores["prm"] = prm(example, states, harness)
+                score_seconds["prm"] = (clock(harness.device) - start) / len(states)
+            mc = MathHarness(model, tokenizer, prompt, mask_id, len(states) * MC_DRAWS * plan["mc_steps"])
+            for index, (ratio, state) in enumerate(zip(RATIOS, states)):
+                before = mc.nfe
+                hits = mc_value(mc, state, answer, plan["mc_steps"], seed_for(seed, ratio))
+                yield dict(common, mask_ratio=ratio, scores={name: score[index] for name, score in scores.items()},
+                           mc_correct=hits, mc_draws=MC_DRAWS, v_mc=hits / MC_DRAWS,
+                           feature_seconds=feature_seconds, score_seconds=score_seconds,
+                           mc_nfe=mc.nfe - before, trajectory_nfe=budget if index == 0 else 0)
             continue
         for arm, cap in plan["arms"]:
-            started = time.perf_counter()
-            harness = MathHarness(model, tokenizer, prompt, mask_id, plan["budget"])
-            state, costs = decode(harness, example, arm, length, seed, cap, verifier, plan["oracle_steps"])
+            harness = MathHarness(model, tokenizer, prompt, mask_id, budget)
+            start = clock(harness.device)
+            verifier = next(iter(values.values()), None)
+            state, costs = decode(harness, example, arm, length, seed, cap, verifier, plan["mc_steps"],
+                                  plan["oracle_walks"], plan["bon_n"])
             text = harness.decode_state(state)
             eos = tokenizer.eos_token_id
             live = state[:state.index(eos)] if eos in state else state
             passed = correct(text, answer)
-            yield dict(common, model=plan["model"], arm=arm, search_cap=cap, length=length, passed=passed,
+            seconds = clock(harness.device) - start
+            reward = harness.reward_cost.report(plan["timing"])
+            yield dict(common, arm=arm, search_cap=cap, length=length, passed=passed,
                        completion=text, live_tokens=live, ended=eos in state,
-                       reasoning=reasoning_key(text) if passed else None,
-                       wall_seconds=time.perf_counter() - started, **costs)
+                       reasoning=reasoning_key(text) if passed else None, wall_seconds=seconds, **costs, **reward)
 
 
 def run(args):
-    from .verifier import load_value
+    from .verifier import load_prm, load_value, value_metadata
 
-    manifest = json.loads((args.assets / "assets.json").read_text())
-    name = DATASETS[args.mode] + ".jsonl"
-    data_path = args.assets / name
-    data_sha = digest(data_path)
-    if data_sha != manifest["files"][name]:
-        raise ValueError("Data differs from the asset manifest.")
-    cases = read_rows(data_path)
+    manifest, checkpoint = load_assets(args.assets)
+    cohort = DATASETS[args.mode]
+    cases = asset_cases(args.assets, cohort, manifest)
     if args.mode == "rollout":
-        # Only MATH train supplies supervision. Exclude exact question overlap with evaluation.
-        heldout = args.assets / "math500.jsonl"
-        if digest(heldout) != manifest["files"][heldout.name]:
-            raise ValueError("Evaluation data differs from the asset manifest.")
-        seen = {" ".join(row["problem"].split()) for row in read_rows(heldout)}
-        eligible = []
-        for row in cases:
-            key = " ".join(row["problem"].split())
-            if row["reference_available"] and key not in seen:
-                eligible.append(row)
-                seen.add(key)
-        cases = stratified(eligible, min(len(eligible), args.train_problems), args.seed)
-    checkpoint = resolve_checkpoint(manifest, args.model)
+        cases = train_cases(cases, asset_cases(args.assets, "math500", manifest), args.train_problems, args.seed)
     out = args.out / f"shard-{args.shard}"
     tasks = out / "tasks"
     tasks.mkdir(parents=True, exist_ok=True)
-    verifier_sha = digest(args.verifier) if args.verifier else None
-    plan = dict(mode=args.mode, model=args.model, checkpoint=str(checkpoint), data_sha256=data_sha,
-                asset_sha256=digest(args.assets / "assets.json"), verifier_sha256=verifier_sha,
-                code_sha256=code_digest(), grader=GRADER, seed=args.seed, length=args.length,
-                budget=args.budget, draws=args.draws, shards=args.shards, size=len(cases),
-                block_size=BLOCK, arms=[list(arm) for arm in arms(args.mode, args.budget)],
-                mc_steps=args.mc_steps, oracle_steps=args.oracle_steps)
+    scale_metadata = [value_metadata(path, checkpoint, args.length) for path in args.value]
+    scales = {str(meta["train_states"]): meta for meta in scale_metadata}
+    if len(scales) != len(scale_metadata):
+        raise ValueError("Each value-model scale can appear only once in a run.")
+    assets_sha = digest(args.assets / "assets.json")
+    if any(meta["assets_sha256"] != assets_sha or meta["grader"] != GRADER for meta in scales.values()):
+        raise ValueError("The value model was trained with different data or grading assets.")
+    timing = read_json(args.timing) if args.timing else None
+    if timing and (timing["length"] != args.length or timing["checkpoint"] != str(checkpoint)
+                   or timing["seconds_per_nfe"] <= 0 or timing["shared_seconds_per_row"] < 0):
+        raise ValueError("The timing reference differs from the decode configuration.")
+    if timing and any({meta["rollout_gpu"], meta["feature_gpu"]} != {timing["gpu"]} for meta in scales.values()):
+        raise ValueError("Training and evaluation timing must use the same GPU model for backbone rows.")
     selected = cases[args.shard::args.shards]
-    metadata = dict(protocol=plan, shard=args.shard, ids=[row["id"] for row in selected])
     path = out / "plan.json"
-    if path.exists():
-        if json.loads(path.read_text()) != metadata:
-            raise ValueError(f"Protocol changed in {out}. Use a fresh run ID.")
-    else:
-        atomic_text(path, json.dumps(metadata, indent=2) + "\n")
+    model = None
+    if args.mode == "pilot":
+        if path.exists():
+            timing = read_json(path)["protocol"]["timing"]
+        else:
+            model, tokenizer, mask_id, model_meta = load_model(checkpoint)
+            model.requires_grad_(False)
+            device = next(model.parameters()).device
+            harnesses = [MathHarness(model, tokenizer, encode(tokenizer, row["problem"], device), mask_id, 0)
+                         for row in selected[:3]]
+            timing = dict(benchmark(harnesses, args.length), checkpoint=str(checkpoint),
+                          gpu=model_meta["gpu"], length=args.length)
+        write_json(args.out / "timing.json", timing)
+    plan = dict(mode=args.mode, cohort=cohort, model=BASE, checkpoint=str(checkpoint), grader=GRADER,
+                asset_sha256=assets_sha, code_sha256=code_digest(), seed=args.seed,
+                length=args.length, budget=args.budget, draws=args.draws, shards=args.shards, size=len(cases),
+                arms=arms(args.mode, args.budget), timing=timing, values=scales, prm=args.prm,
+                mc_steps=args.mc_steps, oracle_walks=args.oracle_walks, bon_n=args.bon_n)
+    freeze(path, dict(protocol=plan, shard=args.shard, ids=[row["id"] for row in selected]))
     pending = []
     for index, example in enumerate(selected):
         dest = tasks / f"{index}.jsonl"
@@ -206,17 +244,27 @@ def run(args):
     if not pending:
         print(f"Completed shard {out}; nothing to resume.", flush=True)
         return
-    model, tokenizer, mask_id, model_meta = load_model(checkpoint)
-    device = next(model.parameters()).device
-    atomic_text(out / "model.json", json.dumps(model_meta, indent=2) + "\n")
-    verifier = load_value(args.verifier, checkpoint, len(tokenizer), args.length, device) if args.verifier else None
+    if model is None:
+        model, tokenizer, mask_id, model_meta = load_model(checkpoint)
+        model.requires_grad_(False)
+        device = next(model.parameters()).device
+    if timing and model_meta["gpu"] != timing["gpu"]:
+        raise ValueError("Use a timing reference from the same GPU model.")
+    freeze(out / "model.json", model_meta)
+    values = {str(meta["train_states"]): load_value(path, meta, device)
+              for path, meta in zip(args.value, scale_metadata)}
+    prm = load_prm(args.prm, device) if args.prm else None
     for dest, example in pending:
-        prompt = encode(tokenizer, example["problem"], args.model, device)
-        prompt_sha = hashlib.sha256(json.dumps(prompt.tolist()).encode()).hexdigest()
-        rows = [dict(row, prompt_ids_sha256=prompt_sha, prompt_tokens=prompt.shape[1])
-                for row in task_rows(model, tokenizer, prompt, mask_id, example, plan, verifier)]
+        start = time.perf_counter()
+        prompt = encode(tokenizer, example["problem"], device)
+        prompt_sha = prompt_digest(prompt)
+        rows = [dict(row, gpu=model_meta["gpu"], prompt_ids_sha256=prompt_sha, prompt_tokens=prompt.shape[1])
+                for row in task_rows(model, tokenizer, prompt, mask_id, example, plan, values, prm)]
         write_rows(dest, rows)
-        print(f"{example['id']} {len(rows)} rows", flush=True)
+        print(f"{example['id']} {len(rows)} rows, {time.perf_counter() - start:.2f}s", flush=True)
+        if args.mode == "pilot":
+            base = [row["passed"] for row in rows if row["arm"] == "base"]
+            print(f"Pilot Base 4-shot {example['id']}: {sum(base)}/{len(base)} correct", flush=True)
 
 
 def main():
@@ -224,35 +272,42 @@ def main():
     parser.add_argument("mode", choices=DATASETS)
     parser.add_argument("--assets", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--model", choices=("base", "instruct"), default="base")
-    parser.add_argument("--verifier", type=Path)
+    parser.add_argument("--value", type=Path, action="append", default=[])
+    parser.add_argument("--prm")
+    parser.add_argument("--timing", type=Path)
     parser.add_argument("--length", type=int, choices=(256, 512), default=256)
     parser.add_argument("--budget", type=int)
     parser.add_argument("--draws", type=int, default=16)
-    parser.add_argument("--seed", type=int, default=20261214)
-    parser.add_argument("--train-problems", type=int, default=512)
-    parser.add_argument("--mc-steps", type=int, default=16)
-    parser.add_argument("--oracle-steps", type=int, default=ORACLE_STEPS)
+    parser.add_argument("--seed", type=int, default=SEED)
+    parser.add_argument("--train-problems", type=int, default=4096)
+    parser.add_argument("--mc-steps", type=int, default=MC_STEPS)
+    parser.add_argument("--oracle-walks", type=int, default=ORACLE_WALKS)
+    parser.add_argument("--bon-n", type=int, default=4)
     parser.add_argument("--shard", type=int, default=0)
     parser.add_argument("--shards", type=int, default=1)
     args = parser.parse_args()
     args.budget = args.length if args.budget is None else args.budget
-    if not 0 <= args.shard < args.shards or args.draws < 1 or args.train_problems < 1:
-        parser.error("Invalid shard, draws or train cohort size.")
-    if not args.length // BLOCK <= args.budget <= args.length or min(args.mc_steps, args.oracle_steps) < 1:
-        parser.error("Invalid denoiser budget or Monte Carlo step count.")
-    if args.mode in ("guided", "repeat", "oracle", "calibrate") and args.verifier is None:
-        parser.error(f"{args.mode} requires --verifier.")
-    if args.mode in ("guided", "repeat", "oracle") and args.budget != args.length:
-        parser.error("The guided split grid uses the full token-length budget.")
-    if args.mode in ("rollout", "calibrate") and (
-            args.budget % (args.length // BLOCK) or args.length % args.budget):
-        parser.error("Snapshot schedules require a budget evenly divisible across blocks and into length.")
-    if args.mode in ("oracle", "calibrate") and args.model != "base":
-        parser.error("Oracle and calibration use LLaDA-Base.")
-    if args.mode == "oracle" and (args.oracle_steps >= ORACLE_REMASK
-                                 or 1 + VALUES_PER_MOVE * MC_DRAWS * args.oracle_steps > args.budget // 2):
-        parser.error("Reduce --oracle-steps to fit the search cap and the late repair mask count.")
+    blocks = args.length // BLOCK
+    if (not 0 <= args.shard < args.shards or min(args.draws, args.train_problems, args.mc_steps,
+                                                args.oracle_walks, args.bon_n) < 1
+            or not blocks <= args.budget <= args.length):
+        parser.error("Invalid dimensions, budget, or shard.")
+    if args.mode in ("rollout", "calibrate") and (args.budget % blocks or args.length % args.budget):
+        parser.error("Snapshot schedules need a budget evenly divisible across blocks and into length.")
+    if args.mode in ("guided", "oracle") and (len(args.value) != 1 or args.budget // 2 < blocks):
+        parser.error("Guided and oracle runs need one value model and enough completion steps for every block.")
+    if args.mode == "guided" and (args.bon_n < 2 or args.budget // args.bon_n < blocks):
+        parser.error("BoN needs at least two candidates with enough steps to fill every block.")
+    if args.mode == "calibrate" and not args.value:
+        parser.error("Calibration needs at least one value model.")
+    if args.value and args.mode in ("baseline", "pilot", "rollout"):
+        parser.error("Only guided, oracle and calibration modes take --value.")
+    if args.mode in ("baseline", "guided", "oracle") and not args.timing:
+        parser.error("Evaluation requires the pilot's --timing reference.")
+    if args.mode == "pilot" and (args.shards != 1 or args.timing):
+        parser.error("The pilot measures its own timing on one shard.")
+    if args.prm and args.mode != "calibrate":
+        parser.error("--prm applies only to calibration.")
     run(args)
 
 

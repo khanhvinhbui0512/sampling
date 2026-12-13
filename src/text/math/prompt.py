@@ -13,10 +13,7 @@ EXAMPLES = (
 )
 
 
-def encode(tokenizer, problem, kind, device):
+def encode(tokenizer, problem, device):
     examples = "\n\n".join(f"Problem: {q}\nSolution: {a}" for q, a in EXAMPLES)
     text = f"{INSTRUCTION}\n\n{examples}\n\nProblem: {problem}\nSolution:"
-    if kind == "instruct":
-        text = tokenizer.apply_chat_template([{"role": "user", "content": text}], tokenize=False,
-                                             add_generation_prompt=True)
-    return tokenizer(text, add_special_tokens=kind == "base", return_tensors="pt").input_ids.to(device)
+    return tokenizer(text, add_special_tokens=True, return_tensors="pt").input_ids.to(device)

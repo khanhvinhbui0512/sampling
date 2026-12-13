@@ -1,6 +1,7 @@
-"""Merge complete shards and report the H1–H5 measurements."""
+"""Report MATH hypotheses and accuracy at shared total-compute caps."""
 
 import argparse
+from bisect import bisect_right
 from collections import Counter, defaultdict
 import json
 import math
@@ -11,6 +12,7 @@ import numpy as np
 
 from ..experiment import atomic_text
 from ..merge import pass_at_k as code_pass_at_k
+from .compute import total_cost
 from .decoder import BASELINES, RATIOS
 
 
@@ -77,15 +79,16 @@ def calibration(rows, fields):
             for pred, value in zip(predictions, observed):
                 buckets[min(9, int(pred * 10))].append((pred, value))
             bins = [dict(bin_start=index / 10, n=len(values),
-                         v_hat=mean(p for p, _ in values), v_mc=mean(v for _, v in values))
+                         mean_score=mean(p for p, _ in values), mean_target=mean(v for _, v in values))
                     for index, values in sorted(buckets.items())]
-            result.append(dict(mask_ratio=ratio, target=field, states=len(group), mean_v_mc=mean(observed),
+            result.append(dict(mask_ratio=ratio, target=field, states=len(group), mean_target=mean(observed),
+                               target_sum=sum(observed),
                                mean_v_hat=mean(predictions), std_v_hat=pstdev(predictions),
                                auc=auc(predictions, observed), spearman=spearman(predictions, observed),
                                value_mse=mean((p - v) ** 2 for p, v in zip(predictions, observed)),
                                mean_constant_auc=auc([0.5] * len(group), observed),
                                constant_0_5_mse=mean((0.5 - v) ** 2 for v in observed),
-                               ece=sum(b["n"] * abs(b["v_hat"] - b["v_mc"]) for b in bins) / len(group),
+                               ece=sum(b["n"] * abs(b["mean_score"] - b["mean_target"]) for b in bins) / len(group),
                                bins=bins))
     return result
 
@@ -96,207 +99,275 @@ def entropy(tokens):
     return -sum((count / n) * math.log2(count / n) for count in counts.values()) if n else None
 
 
-def problem_metrics(rows):
-    length = rows[0]["length"]
-    correct = sum(row["passed"] for row in rows)
-    live = [row["live_tokens"] for row in rows]
-    tokens = [[draw[pos] for draw in live if pos < len(draw)] for pos in range(length)]
-    return dict(draws=len(rows), correct=correct, pass_at_k=[pass_at_k(len(rows), correct, k) for k in range(1, 17)],
-                distinct_correct=len({row["reasoning"] for row in rows if row["passed"] and row["reasoning"]}),
-                mean_live_tokens=mean(map(len, live)), eos_rate=mean(row["ended"] for row in rows),
-                entropy_bits=[entropy(position) if len(position) >= 2 else None for position in tokens],
-                live_at_position=list(map(len, tokens)),
-                costs={key: sum(row[key] for row in rows) for key in ("model_nfe", "search_nfe",
-                       "completion_nfe", "draft_nfe", "tail_nfe", "walk_nfe", "oracle_nfe",
-                       "verifier_nfe", "wall_seconds")},
-                backtracks=sum(row["backtracks"] for row in rows),
-                flips=sum(row["right_then_wrong_flips"] for row in rows),
-                overwritten_boxes=sum(row["correct_to_different_box"] for row in rows),
-                correct_draws={row["draw"]: row["passed"] for row in rows})
+COST_KEYS = ("model_nfe", "search_nfe", "completion_nfe", "draft_nfe", "tail_nfe", "walk_nfe", "oracle_nfe",
+             "rm_calls", "rm_states", "rm_extra_forward_rows", "rm_reused_forward_rows", "rm_shared_forward_rows",
+             "rm_call_wall_seconds", "rm_shared_forward_seconds", "rm_wall_seconds", "rm_nfe_equivalents",
+             "wall_seconds")
+KS = (1, 2, 4, 8, 16)
 
 
-def aggregate(problems, rows):
-    entropy_by_position = []
-    for pos in range(rows[0]["length"]):
-        data = [p["entropy_bits"][pos] for p in problems if p["entropy_bits"][pos] is not None]
-        entropy_by_position.append(dict(position=pos, mean_bits=mean(data) if data else None, questions=len(data),
-                                        live_draws=sum(p["live_at_position"][pos] for p in problems)))
-    moves = [row["move_accept_rate"] for row in rows if row["move_accept_rate"] is not None]
-    terminal = [row["walk_stats"] for row in rows if "walk_stats" in row]
-    checks = sum(walk["terminal_checks"] for walk in terminal)
-    positions = Counter(pos for row in rows for event in row["remasks"] for pos in event["positions"])
-    curve = [mean(values) if all(v is not None for v in values) else None
-             for values in zip(*(p["pass_at_k"] for p in problems))]
-    return dict(questions=len(problems), pass_at_k=curve,
-                headroom_at_16=curve[15] - curve[0] if curve[15] is not None else None,
-                mean_distinct_correct=mean(p["distinct_correct"] for p in problems),
-                mean_live_tokens=mean(p["mean_live_tokens"] for p in problems),
-                eos_rate=mean(p["eos_rate"] for p in problems), token_entropy=entropy_by_position,
-                per_question_cost={key: mean(p["costs"][key] for p in problems) for key in problems[0]["costs"]},
-                move_accept_rate=mean(moves) if moves else None, terminal_checks=checks,
-                terminal_accept_rate=sum(w["terminal_accepts"] for w in terminal) / checks if checks else None,
-                backtracks=sum(p["backtracks"] for p in problems), remask_positions=dict(sorted(positions.items())),
-                right_then_wrong_flips=sum(p["flips"] for p in problems),
-                draft_right_final_wrong=sum(row.get("draft_right_final_wrong", False) for row in rows),
-                correct_to_different_box=sum(p["overwritten_boxes"] for p in problems))
+def average_pass(rows, k):
+    values = [pass_at_k(len(draws), sum(row["passed"] for row in draws), k) for draws in rows]
+    return mean(values) if all(value is not None for value in values) else None
 
 
-def paired_curve(left, right):
-    ids = sorted(left.keys() & right.keys())
-    if not ids:
-        return []
-    left_draw_ids = set.intersection(*(set(left[key]["correct_draws"]) for key in ids))
-    right_draw_ids = set.intersection(*(set(right[key]["correct_draws"]) for key in ids))
-    draws = sorted(left_draw_ids & right_draw_ids)
-    if not draws:
-        return []
-    rng = np.random.default_rng(20261214)
-    samples = rng.integers(0, len(ids), size=(2000, len(ids)))
-    a = [sum(left[key]["correct_draws"][draw] for draw in draws) for key in ids]
-    b = [sum(right[key]["correct_draws"][draw] for draw in draws) for key in ids]
-    curve = []
-    for k in range(1, min(len(draws), 16) + 1):
-        delta = np.array([pass_at_k(len(draws), c, k) - pass_at_k(len(draws), d, k) for c, d in zip(a, b)])
-        interval = np.quantile(delta[samples].mean(axis=1), [0.025, 0.975]).tolist()
-        curve.append(dict(k=k, delta=float(delta.mean()), ci95=interval, questions=len(ids),
-                          draws_per_question=len(draws)))
-    return curve
-
-
-def paired_flips(left, right):
-    pairs = [(right[key]["correct_draws"][draw], left[key]["correct_draws"][draw])
-             for key in left.keys() & right.keys()
-             for draw in left[key]["correct_draws"].keys() & right[key]["correct_draws"].keys()]
-    return dict(paired_draws=len(pairs), base_right_arm_wrong=sum(a and not b for a, b in pairs),
-                base_wrong_arm_right=sum(not a and b for a, b in pairs))
-
-
-def compare(data):
+def cost_frontier(by_question, caps, training_share):
+    """Apply the same all-in cap to ordered output prefixes on every question."""
+    cumulative = []
+    for draws in by_question.values():
+        spent, hits = training_share, 0
+        prefix = []
+        for row in draws:
+            spent += row["model_nfe"] + row["rm_nfe_equivalents"]
+            hits += row["passed"]
+            prefix.append((spent, hits))
+        cumulative.append(prefix)
     results = []
-    for (model, cohort, arm, cap), problems in sorted(data.items()):
-        if arm == "base":
-            continue
-        preferred = (model, cohort, "base", 0)
-        comparator = preferred if preferred in data else (model, "eval200", "base", 0)
-        baseline = data.get(comparator, {})
-        curve = paired_curve(problems, baseline)
-        result = dict(model=model, cohort=cohort, arm=arm, search_cap=cap, versus="base",
-                      paired_pass_delta=curve, **paired_flips(problems, baseline))
-        if arm.startswith("tlc") and curve:
-            result["crossover_k"] = next((item["k"] for item in curve if item["delta"] > 0), None) if curve[0]["delta"] <= 0 else None
-            result["leads_at_k1"] = curve[0]["delta"] > 0
-            result["first_positive_ci_k"] = next((item["k"] for item in curve if item["ci95"][0] > 0), None)
-        results.append(result)
-        if arm == "vgb_oracle":
-            for control in ("vgb_oracle_constant", "vgb_short", "vgb"):
-                matches = data.get((model, cohort, control, cap), {})
-                results.append(dict(model=model, cohort=cohort, arm=arm, search_cap=cap, versus=control,
-                                    paired_pass_delta=paired_curve(problems, matches)))
+    for cap in caps:
+        entries = []
+        for prefix in cumulative:
+            available = bisect_right(prefix, (cap, math.inf))
+            cost, hits = prefix[available - 1] if available else (training_share if training_share <= cap else 0, 0)
+            entries.append((available, hits, cost, len(prefix)))
+        curve = {}
+        for k in KS:
+            funded = [pass_at_k(n, c, k) for n, c, _, _ in entries if n >= k]
+            curve[k] = dict(
+                pass_at_up_to_k=mean(pass_at_k(n, c, min(n, k)) if n else 0.0 for n, c, _, _ in entries),
+                pass_at_k_on_funded_questions=mean(funded) if funded else None,
+                fraction_with_k_draws=mean(n >= k for n, _, _, _ in entries),
+                fraction_exhausting_saved_draws_before_k=mean(n == size and n < k for n, _, _, size in entries),
+            )
+        results.append(dict(total_compute_cap=cap, accuracy=curve[1]["pass_at_up_to_k"],
+                            training_affordable=training_share <= cap,
+                            mean_draws=mean(n for n, _, _, _ in entries),
+                            fraction_exhausting_saved_draws=mean(n == size for n, _, _, size in entries),
+                            mean_completed_prefix_cost=mean(cost for _, _, cost, _ in entries),
+                            pass_within_budget=mean(c > 0 for _, c, _, _ in entries),
+                            pass_at_k=curve))
     return results
 
 
-def instruct_comparison(data, summaries):
-    comparisons = []
-    for model, cohort, arm, cap in sorted(data):
-        base_key = ("base", cohort, arm, cap)
-        instruct_key = ("instruct", cohort, arm, cap)
-        if model != "base" or instruct_key not in data:
-            continue
-        parent, child = data[base_key], data[instruct_key]
-        if parent.keys() != child.keys() or any(
-                parent[key]["correct_draws"].keys() != child[key]["correct_draws"].keys() for key in parent):
-            raise ValueError("Base vs Instruct requires matching problems and draws.")
-        row = dict(cohort=cohort, arm=arm, search_cap=cap, paired_pass_delta=paired_curve(parent, child),
-                   base_minus_instruct_distinct_correct=mean(parent[key]["distinct_correct"] -
-                                                              child[key]["distinct_correct"] for key in parent))
-        if arm != "base" and ("base", cohort, "base", 0) in data and ("instruct", cohort, "base", 0) in data:
-            base_delta = paired_curve(parent, data["base", cohort, "base", 0])
-            instruct_delta = paired_curve(child, data["instruct", cohort, "base", 0])
-            row["base_minus_instruct_gain"] = [dict(k=a["k"], delta=a["delta"] - b["delta"])
-                                               for a, b in zip(base_delta, instruct_delta)]
-        length = len(summaries[base_key]["token_entropy"])
-        row["base_minus_instruct_entropy_bits"] = []
-        for pos in range(length):
-            deltas = [parent[key]["entropy_bits"][pos] - child[key]["entropy_bits"][pos]
-                      for key in sorted(parent)
-                      if parent[key]["entropy_bits"][pos] is not None
-                      and child[key]["entropy_bits"][pos] is not None]
-            row["base_minus_instruct_entropy_bits"].append(dict(
-                position=pos, mean_bits=mean(deltas) if deltas else None, paired_questions=len(deltas)))
-        comparisons.append(row)
-    return comparisons
+def ordered_questions(rows):
+    groups = defaultdict(list)
+    for row in rows:
+        groups[row["id"]].append(row)
+    return {key: sorted(draws, key=lambda row: row["draw"]) for key, draws in sorted(groups.items())}
 
 
-def report(roots, paper_accuracy):
-    from .run import DATASETS, completed_shards
+def arm_metrics(questions, scale, timing, caps, value, include_entropy):
+    draws = list(questions.values())
+    rows = [row for group in draws for row in group]
+    if len({len(group) for group in draws}) != 1:
+        raise ValueError("Every problem needs the same number of saved draws within an arm.")
+    per_draw = {key: mean(row[key] for row in rows) for key in COST_KEYS}
+    train = value["training_cost"] if value else None
+    seconds_per_nfe = timing["seconds_per_nfe"]
+    training_nfe = train["total_seconds"] / seconds_per_nfe if train else 0.0
+    full_nfe = train["full_collection_seconds"] / seconds_per_nfe if train else 0.0
+    inference_nfe = per_draw["model_nfe"] + per_draw["rm_nfe_equivalents"]
+    costs_at_k = []
+    for k in KS:
+        if k <= len(draws[0]):
+            costs_at_k.append(dict(k=k, accuracy_or_pass_at_k=average_pass(draws, k),
+                                   inference_nfe_equivalents=k * inference_nfe,
+                                   total_nfe_equivalents=total_cost(k * per_draw["model_nfe"],
+                                                                  k * per_draw["rm_nfe_equivalents"],
+                                                                  training_nfe, len(questions))))
+    curve = [average_pass(draws, k) for k in range(1, 17)]
+    positions = Counter(pos for row in rows for event in row["remasks"] for pos in event["positions"])
+    moves = sum(r["walk_nfe"] for r in rows)
+    accepted = sum(r.get("walk_stats", {}).get("forward", 0) + r["backtracks"] for r in rows)
+    checks = sum(r.get("walk_stats", {}).get("terminal_checks", 0) for r in rows)
+    calls = sum(r["rm_calls"] for r in rows)
+    result = dict(questions=len(questions), draws_per_question=len(draws[0]), accuracy=curve[0],
+                  pass_at_k=curve, headroom_at_16=curve[-1] - curve[0] if curve[-1] is not None else None,
+                  mean_distinct_correct=mean(len({r["reasoning"] for r in group if r["reasoning"]}) for group in draws),
+                  eos_rate=mean(r["ended"] for r in rows), per_draw_cost=per_draw,
+                  mean_rm_seconds_per_call=sum(r["rm_call_wall_seconds"] for r in rows) / calls if calls else None,
+                  mean_rm_extra_rows_per_call=sum(r["rm_extra_forward_rows"] for r in rows) / calls if calls else None,
+                  training_cost_unamortised=train, training_nfe_equivalents_unamortised=training_nfe,
+                  training_nfe_equivalents_amortised_per_question=training_nfe / len(questions),
+                  full_collection_nfe_equivalents_unamortised=full_nfe,
+                  full_collection_nfe_equivalents_amortised_per_question=full_nfe / len(questions),
+                  fixed_k_cost_points=costs_at_k,
+                  matched_total_compute=cost_frontier(questions, caps, training_nfe / len(questions)),
+                  matched_inference_compute=cost_frontier(questions, caps, 0),
+                  move_accept_rate=accepted / moves if moves else None,
+                  terminal_checks=checks,
+                  terminal_accept_rate=(sum(r.get("walk_stats", {}).get("terminal_accepts", 0) for r in rows) / checks
+                                        if checks else None),
+                  backtracks=sum(r["backtracks"] for r in rows), remask_positions=dict(sorted(positions.items())),
+                  right_then_wrong_flips=sum(r["right_then_wrong_flips"] for r in rows),
+                  correct_to_different_box=sum(r["correct_to_different_box"] for r in rows))
+    if scale is not None:
+        result["matched_total_compute_full_collection"] = cost_frontier(questions, caps, full_nfe / len(questions))
+    if include_entropy:
+        by_position = []
+        for pos in range(rows[0]["length"]):
+            tokens = [[r["live_tokens"][pos] for r in group if len(r["live_tokens"]) > pos] for group in draws]
+            entropies = [entropy(group) for group in tokens if len(group) >= 2]
+            by_position.append(dict(position=pos, mean_bits=mean(entropies) if entropies else None,
+                                    questions=len(entropies), live_draws=sum(map(len, tokens))))
+        result["token_entropy"] = by_position
+    return result
 
-    groups, calibrations, protocols = defaultdict(list), [], []
-    comparison_protocol = None
-    verifier_by_model = {}
+
+def paired(left, right):
+    ids = sorted(left.keys() & right.keys())
+    if not ids:
+        return {}
+    pairs = []
+    for key in ids:
+        a = {r["draw"]: r["passed"] for r in left[key]}
+        b = {r["draw"]: r["passed"] for r in right[key]}
+        pairs.append([(a[draw], b[draw]) for draw in sorted(a.keys() & b.keys())])
+    n, = {len(group) for group in pairs}
+    if not n:
+        return {}
+    rng = np.random.default_rng(20261214)
+    bootstrap = rng.integers(0, len(ids), size=(2000, len(ids)))
+    curve = []
+    for k in range(1, min(n, 16) + 1):
+        delta = np.array([pass_at_k(n, sum(a for a, _ in group), k) - pass_at_k(n, sum(b for _, b in group), k)
+                          for group in pairs])
+        curve.append(dict(k=k, delta=float(delta.mean()),
+                          ci95=np.quantile(delta[bootstrap].mean(axis=1), [0.025, 0.975]).tolist()))
+    return dict(paired_pass_delta=curve, questions=len(ids), paired_draws_per_question=n,
+                comparator_right_arm_wrong=sum(b and not a for group in pairs for a, b in group),
+                comparator_wrong_arm_right=sum(a and not b for group in pairs for a, b in group))
+
+
+def report(roots, config, caps):
+    from .run import completed_shards
+
+    groups, values, calibrations = defaultdict(list), {}, {}
+    compatibility, protocols, timing = None, [], None
     for root in roots:
-        run_protocol = None
-        for protocol, rows in completed_shards(root):
-            run_protocol = protocol
-            verifier = protocol["verifier_sha256"]
-            if verifier and verifier_by_model.setdefault(protocol["model"], verifier) != verifier:
-                raise ValueError("A checkpoint's evaluation runs use different verifier weights.")
-            if protocol["mode"] == "calibrate":
-                calibrations.extend(rows)
-            elif protocol["arms"]:
-                signature = tuple(protocol[k] for k in ("asset_sha256", "code_sha256", "grader",
-                                                        "seed", "length", "budget", "block_size"))
-                if comparison_protocol is not None and signature != comparison_protocol:
-                    raise ValueError("Evaluation runs differ in assets, code, grading, seed, horizon or budget.")
-                comparison_protocol = signature
+        for plan, rows in completed_shards(root):
+            key = tuple(plan[field] for field in ("asset_sha256", "code_sha256", "checkpoint", "seed",
+                                                "grader", "length"))
+            if compatibility is not None and key != compatibility:
+                raise ValueError("Report inputs use different assets, code, Base checkpoint, seed, grader or length.")
+            compatibility = key
+            if plan["timing"] is not None:
+                if timing is not None and timing != plan["timing"]:
+                    raise ValueError("Use the same pilot timing reference for every sampling arm.")
+                timing = plan["timing"]
+            if plan["mode"] == "calibrate":
                 for row in rows:
-                    key = row["model"], DATASETS[protocol["mode"]], row["arm"], row["search_cap"]
-                    groups[key].append(row)
-            else:
-                raise ValueError("Rollouts are inputs to verifier training, not evaluation.")
-        protocols.append(dict(root=str(root), **run_protocol))
-    per_arm, aggregate_by_key, output = {}, {}, []
-    for key, rows in sorted(groups.items()):
-        by_question = defaultdict(list)
-        seen = set()
-        for row in rows:
-            identifier = row["id"], row["draw"]
-            if identifier in seen:
-                raise ValueError(f"Repeated question and draw under {key}: {identifier}")
-            seen.add(identifier)
-            by_question[row["id"]].append(row)
-        problems = {key_id: problem_metrics(draws) for key_id, draws in sorted(by_question.items())}
-        per_arm[key] = problems
-        aggregate_by_key[key] = aggregate(list(problems.values()), rows)
-        model, cohort, arm, cap = key
-        row = dict(model=model, cohort=cohort, arm=arm, search_cap=cap, **aggregate_by_key[key])
-        row["temperatures"] = BASELINES.get(arm)
-        row["per_question"] = {
-            key_id: {name: value for name, value in problem.items()
-                     if name not in ("correct_draws", "entropy_bits", "live_at_position")}
-            for key_id, problem in problems.items()
-        }
-        output.append(row)
-    gate = [dict(cohort=cohort, accuracy=metrics["pass_at_k"][0], paper_accuracy=paper_accuracy,
-                 within_3_points=(abs(metrics["pass_at_k"][0] - paper_accuracy) <= 0.03
-                                  if paper_accuracy is not None else None))
-            for (model, cohort, arm, _), metrics in aggregate_by_key.items() if model == "base" and arm == "base"]
-    if len({(r["id"], r["draw"], r["mask_ratio"]) for r in calibrations}) != len(calibrations):
-        raise ValueError("Calibration inputs contain repeated states.")
-    return dict(protocols=protocols, arms=output, sanity_gate=gate, paired=compare(per_arm),
-                base_vs_instruct=instruct_comparison(per_arm, aggregate_by_key),
-                calibration=calibration(calibrations, ("v_mc", "v_mc_short")),
-                calibration_model_nfe=sum(r["mc_nfe"] + r["trajectory_nfe"] for r in calibrations))
+                    for name, score in row["scores"].items():
+                        source = plan["prm"] if name == "prm" else plan["values"][name]["weights_sha256"]
+                        state_key = (name, source, plan["mc_steps"], plan["budget"], row["id"], row["draw"],
+                                     row["mask_ratio"])
+                        if state_key in calibrations:
+                            raise ValueError(f"Repeated calibration state {state_key}")
+                        calibrations[state_key] = dict(row, v_hat=score)
+                continue
+            if not plan["arms"]:
+                raise ValueError("Reports accept sampled arms and calibration runs.")
+            for row in rows:
+                arm = row["arm"]
+                value = (next(iter(plan["values"].values()))
+                         if arm in ("bon", "vgb", "vgb_momentum", "vgb_short") else None)
+                scale = value["train_states"] if value else 0
+                identity = (plan["cohort"], plan["budget"], arm, row["search_cap"], scale)
+                if identity in values and values[identity] != value:
+                    raise ValueError(f"Conflicting value heads at {identity}")
+                values[identity] = value
+                row.pop("rm_call_log", None)
+                row.pop("completion", None)
+                groups[identity].append(row)
+        protocols.append(dict(root=str(root), **plan))
+    if not groups or timing is None:
+        raise ValueError("Include at least one sampling run with its timing reference.")
+    questions = {}
+    for identity, rows in groups.items():
+        if len({(r["id"], r["draw"]) for r in rows}) != len(rows):
+            raise ValueError(f"Repeated draws for {identity}.")
+        questions[identity] = ordered_questions(rows)
+    # Evaluate the oracle and every comparator on the same nested 50-problem cohort.
+    oracle_ids = set().union(*(set(by_id) for key, by_id in questions.items() if key[0] == "oracle50"))
+    for key, by_id in list(questions.items()):
+        if key[0] == "eval200" and oracle_ids:
+            subset = {id_: draws for id_, draws in by_id.items() if id_ in oracle_ids}
+            if set(subset) != oracle_ids:
+                raise ValueError("Missing oracle-cohort problems in the main evaluation.")
+            subset_key = ("oracle50", *key[1:])
+            if subset_key in questions:
+                raise ValueError(f"Duplicate oracle-cohort arm {subset_key}")
+            questions[subset_key], values[subset_key] = subset, values[key]
+    records, comparisons, gate = [], [], []
+    by_arm = {}
+    cohorts = {}
+    for key, by_id in sorted(questions.items()):
+        cohort, budget, arm, cap, scale = key
+        if set(by_id) != cohorts.setdefault(cohort, set(by_id)):
+            raise ValueError(f"Arms for {cohort} must use identical questions.")
+        metrics = arm_metrics(by_id, scale or None, timing, caps, values[key], arm in BASELINES)
+        by_arm[key] = metrics
+        records.append(dict(cohort=cohort, denoiser_budget=budget, arm=arm, search_cap=cap,
+                            value_train_states=scale or None, temperatures=BASELINES.get(arm), **metrics))
+        if arm == "base":
+            target = config["paper_base_accuracy"]
+            gate.append(dict(cohort=cohort, denoiser_budget=budget, questions=len(by_id), shots=4,
+                             accuracy=metrics["accuracy"], paper_accuracy=target,
+                             paper_protocol=config["paper_base_protocol"],
+                             within_3_points=abs(metrics["accuracy"] - target) <= 0.03 if target is not None else None))
+            continue
+        checks = [("base", (cohort, budget, "base", 0, 0))]
+        if arm == "vgb_oracle":
+            checks.extend((f"vgb_short_{other[4]}", other) for other in questions
+                          if other[:4] == (cohort, budget, "vgb_short", cap))
+        for label, comparator in checks:
+            comparison = paired(by_id, questions.get(comparator, {}))
+            if not comparison:
+                continue
+            if arm.startswith("tlc"):
+                curve = comparison["paired_pass_delta"]
+                comparison["crossover_k"] = (next((point["k"] for point in curve if point["delta"] > 0), None)
+                                             if curve[0]["delta"] <= 0 else None)
+            comparisons.append((key, comparator, dict(cohort=cohort, denoiser_budget=budget, arm=arm,
+                                search_cap=cap, value_train_states=scale or None, versus=label, **comparison)))
+    for key, comparator, comparison in comparisons:
+        left = by_arm[key]["matched_total_compute"]
+        right = by_arm[comparator]["matched_total_compute"]
+        comparison["matched_total_compute_delta"] = [
+            dict(total_compute_cap=a["total_compute_cap"], accuracy_delta=a["accuracy"] - b["accuracy"],
+                 pass_within_budget_delta=a["pass_within_budget"] - b["pass_within_budget"],
+                 pass_at_up_to_k_delta={k: a["pass_at_k"][k]["pass_at_up_to_k"] - b["pass_at_k"][k]["pass_at_up_to_k"]
+                                        for k in KS})
+            for a, b in zip(left, right)
+        ]
+    calibrated = defaultdict(list)
+    for key, row in calibrations.items():
+        calibrated[key[:4]].append(row)
+    return dict(config=config, protocols=protocols, timing_reference=timing, compute_caps=caps, arms=records,
+                sanity_gate=gate, paired=[comparison for _, _, comparison in comparisons],
+                calibration=[dict(source=key[0], model_id=key[1], mc_steps=key[2], trajectory_nfe=key[3],
+                                  mc_draws=rows[0]["mc_draws"], metrics=calibration(rows, ("v_mc",)),
+                                  diagnostic_score_wall_seconds=sum(row["score_seconds"][key[0]] for row in rows),
+                                  shared_diagnostic_feature_seconds=sum(row["feature_seconds"] for row in rows),
+                                  mc_nfe=sum(row["mc_nfe"] for row in rows),
+                                  trajectory_model_nfe=sum(row["trajectory_nfe"] for row in rows))
+                             for key, rows in sorted(calibrated.items())])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runs", nargs="+", type=Path)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--paper-accuracy", type=float, help="Verified LLaDA Base MATH reference as a fraction.")
+    parser.add_argument("--config", type=Path, default=Path(__file__).with_name("report_config.json"))
+    parser.add_argument("--compute-caps", type=float, nargs="+")
     args = parser.parse_args()
-    if args.paper_accuracy is not None and not 0 <= args.paper_accuracy <= 1:
-        parser.error("The paper accuracy is a fraction within [0, 1].")
-    summary = report(args.runs, args.paper_accuracy)
+    config = json.loads(args.config.read_text())
+    for key, value in dict(config["reference_accuracies"], paper_base_accuracy=config["paper_base_accuracy"]).items():
+        if value is not None and not 0 <= value <= 1:
+            parser.error(f"{key} must be a fraction within [0, 1].")
+    caps = sorted(set(args.compute_caps or config["compute_caps"]))
+    if not caps or any(not math.isfinite(cap) or cap <= 0 for cap in caps):
+        parser.error("Compute caps must be positive and finite.")
+    summary = report(args.runs, config, caps)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     atomic_text(args.out, json.dumps(summary, indent=2, allow_nan=False) + "\n")
     print(json.dumps(dict(sanity_gate=summary["sanity_gate"], summary=str(args.out)), allow_nan=False), flush=True)

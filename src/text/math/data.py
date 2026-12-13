@@ -23,7 +23,11 @@ SEED = 20261214
 
 
 def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    sha = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
 
 
 def seed_for(*parts):
@@ -114,6 +118,8 @@ def prepare(cache, out):
     manifest = out / "assets.json"
     if manifest.exists():
         frozen = json.loads(manifest.read_text())
+        if frozen.get("base_model") != BASE:
+            raise ValueError(f"The Base-only asset manifest needs a fresh B0 directory: {out}")
         if all(digest(out / name) == sha for name, sha in frozen["files"].items()):
             from ..assets import verify_weights
             verify_weights(Path(frozen["base_checkpoint"]))
@@ -143,7 +149,7 @@ def prepare(cache, out):
     }
     for name, rows in sets.items():
         write_rows(out / name, rows)
-    frozen = dict(base_checkpoint=str(base), seed=SEED, train=train_meta, evaluation=eval_meta,
+    frozen = dict(base_model=BASE, base_checkpoint=str(base), seed=SEED, train=train_meta, evaluation=eval_meta,
                   missing_train_answers=sum(not row["reference_available"] for row in train_rows),
                   files={name: digest(out / name) for name in sets})
     atomic_text(manifest, json.dumps(frozen, indent=2) + "\n")

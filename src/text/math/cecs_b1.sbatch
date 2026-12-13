@@ -12,6 +12,6 @@
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
 source src/text/math/common.sh
-offline
-model=base
-sample_stage "B1 Base and TLC sweep" baseline
+sampling_setup
+require_timing
+sample_stage "B1 Base and TLC sweep" baseline --budget "${MATH_BUDGET:-$length}" --timing "$timing"

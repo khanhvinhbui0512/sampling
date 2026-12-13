@@ -7,9 +7,14 @@ from unittest.mock import patch
 import torch
 
 from . import grading
+from .backbone import MathHarness
+from .compute import total_cost
 from .data import stratified
-from .decoder import BASELINES, MC_DRAWS, MathHarness, block_schedule, decode, mc_value
-from .diagnostics import auc, pass_at_k, spearman
+from .decoder import BASELINES, MC_DRAWS, block_schedule, decode, mc_value
+from .diagnostics import auc, calibration, cost_frontier, pass_at_k, spearman
+from .features import problem_split, select_states
+from .run import train_cases
+from .verifier import MathValue, ValueHead, fit_head
 
 
 class GradingTests(unittest.TestCase):
@@ -64,6 +69,14 @@ class MetricTests(unittest.TestCase):
         self.assertAlmostEqual(spearman([1, 2, 2, 4], [4, 3, 3, 1]), -1.0)
         self.assertIsNone(spearman([1, 1], [0, 1]))
 
+    def test_ece_by_mask_ratio(self):
+        rows = [dict(mask_ratio=0.25, v_hat=0.25, correct=False),
+                dict(mask_ratio=0.5, v_hat=0.875, correct=True)]
+        overall, quarter, half = calibration(rows, ("correct",))
+        self.assertEqual(overall["auc"], 1)
+        self.assertEqual(quarter["ece"], 0.25)
+        self.assertEqual(half["ece"], 0.125)
+
     def test_stratification_determinism(self):
         rows = [dict(id=str(i), subject=str(i % 2), level=i % 5) for i in range(500)]
         main = stratified(rows, 200, 82)
@@ -88,19 +101,12 @@ class Tokenizer:
 
 
 class Model:
-    def __call__(self, inputs):
+    def __call__(self, inputs, output_hidden_states=False):
         logits = torch.zeros((*inputs.shape, 5))
         logits[..., 1] = 5
         logits[..., 2] = -50
-        return SimpleNamespace(logits=logits)
-
-
-class Value:
-    num_state_evaluations = 0
-
-    def values(self, examples, states, harness):
-        self.num_state_evaluations += len(states)
-        return [0.5] * len(states)
+        hidden = (torch.stack([inputs.float(), inputs.eq(4).float()], dim=-1),)
+        return SimpleNamespace(logits=logits, hidden_states=hidden if output_hidden_states else None)
 
 
 class NfeTests(unittest.TestCase):
@@ -115,19 +121,44 @@ class NfeTests(unittest.TestCase):
             harness.denoise_logits(torch.tensor([[4, 4], [4, 4]]))
         self.assertEqual(harness.nfe, 2)
 
-    def test_baselines_and_guided_match(self):
+    def test_baselines_and_guided_ledgers(self):
         self.assertEqual(block_schedule([0, 4, 4], 5), [0, 2, 3])
-        for arm in (*BASELINES, "vgb", "vgb_momentum"):
+        for arm in (*BASELINES, "bon", "vgb", "vgb_momentum"):
             with self.subTest(arm=arm):
                 harness = self.harness(16)
+                value = MathValue(ValueHead(2).eval())
                 state, stats = decode(harness, {"answer": "1"}, arm, 16, 2, search_cap=4,
-                                      verifier=Value(), block_size=4)
+                                      verifier=value, block_size=4)
                 self.assertNotIn(4, state)
                 self.assertEqual(stats["model_nfe"], stats["search_nfe"] + stats["completion_nfe"])
                 self.assertEqual(stats["model_nfe"], 16)
                 if arm.startswith("vgb"):
                     self.assertEqual(stats["search_nfe"], 4)
-                    self.assertGreater(stats["verifier_nfe"], 0)
+                    self.assertEqual(harness.reward_cost.reused_rows, 4)
+                    self.assertGreater(harness.reward_cost.extra_rows, 0)
+                elif arm == "bon":
+                    self.assertEqual(harness.reward_cost.extra_rows, 4)
+                    self.assertEqual(harness.reward_cost.calls, 1)
+                else:
+                    self.assertEqual(harness.reward_cost.calls, 0)
+
+    def test_reuse_agrees_with_independent_forward_and_is_charged_once(self):
+        harness = self.harness(3)
+        state = [1, 4, 2, 1]
+        value = MathValue(ValueHead(2).eval())
+        extra, = value.values([{}], [state], harness)
+        self.assertEqual(harness.nfe, 0)
+        harness.reuse_features = True
+        harness.denoise_logits(torch.tensor([state]))
+        reused, = value.values([{}], [state], harness)
+        self.assertAlmostEqual(extra, reused)
+        self.assertEqual(harness.nfe, 1)
+        report = harness.reward_cost.report(dict(seconds_per_nfe=0.1, shared_seconds_per_row=0.02))
+        self.assertEqual(report["rm_extra_forward_rows"], 1)
+        self.assertEqual(report["rm_reused_forward_rows"], 1)
+        self.assertEqual(len(report["rm_call_log"]), 2)
+        self.assertAlmostEqual(report["rm_nfe_equivalents"], (report["rm_call_wall_seconds"] + 0.02) / 0.1)
+        self.assertEqual(total_cost(10, 2, 30, 5), 18)
 
     def test_oracle_completions_charge_and_preserve_rng(self):
         harness = self.harness(2 * MC_DRAWS)
@@ -147,25 +178,68 @@ class NfeTests(unittest.TestCase):
         self.assertEqual({count: state.count(4) for count, state in harness.snapshots.items()},
                          {4: 4, 8: 8, 12: 12})
 
-    def test_oracle_matches_total_cost(self):
-        initial_remasks = None
-        for arm in ("vgb_oracle", "vgb_oracle_constant", "vgb_short"):
+    def test_oracle_cost_adds_mc_rows_to_the_walk_and_completion(self):
+        for arm in ("vgb_oracle", "vgb_short"):
             with self.subTest(arm=arm):
-                harness = self.harness(64)
-                state, stats = decode(harness, {"answer": "1"}, arm, 64, 2,
-                                      search_cap=40, verifier=Value(), block_size=4)
+                harness = self.harness(32)
+                state, stats = decode(harness, {"answer": "1"}, arm, 32, 2, search_cap=8,
+                                      verifier=MathValue(ValueHead(2).eval()), block_size=4,
+                                      mc_steps=2, oracle_walks=2)
                 self.assertNotIn(4, state)
-                self.assertEqual(stats["model_nfe"], 64)
-                self.assertEqual(stats["walk_nfe"], 1)
-                self.assertEqual(stats["search_nfe"], 1 + stats["oracle_nfe"])
-                self.assertEqual(stats["oracle_nfe"], 4 * MC_DRAWS)
-                self.assertEqual(stats["draft_nfe"], 24)
-                self.assertEqual(stats["tail_nfe"], 7)
-                self.assertEqual(stats["verifier_nfe"], 4 if arm == "vgb_short" else 0)
-                if initial_remasks is None:
-                    initial_remasks = stats["initial_remask_positions"]
-                self.assertEqual(len(initial_remasks), 8)
-                self.assertEqual(initial_remasks, stats["initial_remask_positions"])
+                self.assertEqual(stats["walk_nfe"], 2)
+                self.assertEqual(stats["model_nfe"], 32 + stats["oracle_nfe"])
+                self.assertEqual(stats["search_nfe"], 2 + stats["oracle_nfe"])
+                if arm == "vgb_oracle":
+                    self.assertGreater(stats["oracle_nfe"], 0)
+                    self.assertEqual(harness.reward_cost.calls, 0)
+                else:
+                    self.assertEqual(stats["oracle_nfe"], 0)
+
+
+class ValueTests(unittest.TestCase):
+    def test_training_cohort_drops_normalized_problem_overlap(self):
+        examples = [dict(id=str(i), problem=text, subject="algebra", level=1, reference_available=True)
+                    for i, text in enumerate(("same as test", "other question", "other  question"))]
+        selected = train_cases(examples, [{"problem": "same\nas test"}], 1, 3)
+        self.assertEqual([row["id"] for row in selected], ["1"])
+
+    def test_head_learns_synthetic_features(self):
+        x = torch.tensor([[-2, -1, 2, 1], [2, 1, -2, -1]], dtype=torch.float16).repeat(8, 1)
+        y = torch.tensor([0.0, 1.0]).repeat(8)
+        head, history = fit_head(x, y, x, y, "cpu", epochs=8, batch_size=8, lr=0.02, seed=8, width=8)
+        predictions = MathValue(head).predict(x)
+        self.assertGreater(predictions[1], predictions[0])
+        self.assertLess(history[-1]["val_bce"], history[0]["val_bce"])
+        self.assertTrue(all(0 <= p <= 1 for p in predictions))
+
+    def test_data_scale_nesting_and_problem_split(self):
+        rows = [dict(id=f"p{i}", draw=draw, states=[[i, j] for j in range(3)], correct=i % 2,
+                     rollout_seconds=1, model_nfe=32, prompt_ids_sha256=str(i))
+                for i in range(100) for draw in range(3)]
+        selected = select_states(rows, 8, [20, 60], 10)
+        small = select_states(list(reversed(rows)), 8, [20], 10)
+        memberships = {split: set() for split in ("train", "val", "test")}
+        for problem, states in selected.items():
+            split = problem_split(problem, 8)
+            self.assertEqual({state["split"] for state in states}, {split})
+            self.assertTrue(all(row["id"] == problem for row in states))
+            memberships[split].add(problem)
+            self.assertEqual([r for r in states if r["split"] != "train" or r["rank"] < 20],
+                             small.get(problem, []))
+        self.assertTrue(all(memberships.values()))
+        self.assertFalse(memberships["train"] & memberships["val"])
+        self.assertFalse(memberships["train"] & memberships["test"])
+        self.assertFalse(memberships["val"] & memberships["test"])
+        self.assertEqual(sum(len(states) for states in selected.values()), 80)
+
+    def test_equal_caps_charge_training_once(self):
+        draws = {"p": [dict(model_nfe=4, rm_nfe_equivalents=1, passed=good) for good in (False, True)]}
+        low, one, both = cost_frontier(draws, [6, 7, 12], training_share=2)
+        self.assertEqual(low["mean_draws"], 0)
+        self.assertEqual(one["pass_at_k"][2]["fraction_with_k_draws"], 0)
+        self.assertEqual(both["mean_completed_prefix_cost"], 12)
+        self.assertEqual(both["pass_at_k"][2]["pass_at_up_to_k"], 1)
+        self.assertEqual(both["accuracy"], 0.5)
 
 
 if __name__ == "__main__":

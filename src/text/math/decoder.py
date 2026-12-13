@@ -1,24 +1,23 @@
 """Reuse the text denoiser and decoder kernels with a shared row budget."""
 
-from collections import Counter
 from itertools import groupby
 import random
 
 import torch
 
-from src.algorithms.algorithm_utils import CountingVerifier
 from src.algorithms.diffusion_baselines import sample_two_temperatures
 from src.algorithms.vgb import sample_vgb
 from src.algorithms.vgb_momentum import sample_vgb_momentum
-from ..llada_pilot import AnswerTask, BlockHarness, LLaDA
+from ..llada_pilot import AnswerTask, BlockHarness
+from .backbone import MathHarness
 from .data import seed_for
 from .grading import correct, equivalent, last_boxed
 
 BLOCK = 32
 TOKEN_TEMPERATURE = 0.8
 MC_DRAWS = 8
-ORACLE_STEPS = 3
-ORACLE_REMASK = 8
+MC_STEPS = 8
+ORACLE_WALKS = 4
 RATIOS = (0.25, 0.5, 0.75)
 BASELINES = {
     "base": (0.8, 0.0),
@@ -36,22 +35,6 @@ GUIDE = dict(B=1, K=2, L_f=1, L_b=1, temperature=TOKEN_TEMPERATURE,
              terminal_value="learned", terminal_candidate_value="learned",
              terminal_accept_without_exact=True, stop_on_eos=False, **{"lambda": 1.0})
 VALUES_PER_MOVE = 1 + GUIDE["K"] * GUIDE["L_f"] + GUIDE["L_b"]
-
-
-class MathHarness(LLaDA):
-    def __init__(self, *args):
-        super().__init__(*args)
-        self.snapshots = {}
-        self.capture_masks = set()
-
-    def denoise_logits(self, states, time=None):
-        if self.capture_masks:
-            state = states[0].tolist()
-            count = state.count(self.mask_id)
-            if count in self.capture_masks:
-                self.snapshots[count] = state
-                self.capture_masks.remove(count)
-        return super().denoise_logits(states, time=time)
 
 
 def block_schedule(counts, steps):
@@ -117,22 +100,23 @@ def mc_value(harness, state, reference, steps, seed):
 
 
 class Oracle:
-    def __init__(self, harness, steps, seed, constant=False, learned=None):
+    def __init__(self, harness, steps, seed):
         self.harness = harness
         self.steps = steps
         self.seed = seed
-        self.constant = constant
-        self.learned = learned
-        self.nfe = 0
+        self.cache = {}
+        self.requests = 0
 
     def values(self, examples, states, harness):
         values = []
         for example, state in zip(examples, states):
-            before = self.harness.nfe
-            hits = mc_value(self.harness, state, example["answer"], self.steps, seed_for(self.seed, state))
-            self.nfe += self.harness.nfe - before
-            values.append(0.5 if self.constant else hits / MC_DRAWS)
-        return self.learned.values(examples, states, harness) if self.learned is not None else values
+            self.requests += 1
+            key = tuple(state)
+            if key not in self.cache:
+                hits = mc_value(self.harness, state, example["answer"], self.steps, seed_for(self.seed, state))
+                self.cache[key] = hits / MC_DRAWS
+            values.append(self.cache[key])
+        return values
 
 
 def partial_answer(harness, state):
@@ -169,87 +153,73 @@ def walk_diagnostics(harness, states, reference):
                 correct_to_different_box=overwritten)
 
 
-def guided(harness, initial, example, arm, search_cap, verifier, seed, oracle_steps, block_size):
+def guided(harness, initial, example, arm, search_cap, verifier, seed, mc_steps, oracle_walks, block_size):
+    """Use the same draft and proposals for an oracle walk and its short learned control."""
     budget = harness.budget
+    short = arm in ("vgb_oracle", "vgb_short")
+    steps = min(search_cap, oracle_walks) if short else search_cap
     oracle = None
-    steps = search_cap
-    initial_remasks = []
-    draft_passed = None
-    learned = verifier
-    if arm in ("vgb_oracle", "vgb_oracle_constant", "vgb_short"):
-        steps = 1
-        search_cost = 1 + VALUES_PER_MOVE * MC_DRAWS * oracle_steps
-        if search_cost > search_cap or oracle_steps >= ORACLE_REMASK:
-            raise ValueError("The late oracle must cover one move and leave enough masks for its MC horizon.")
-        draft_nfe = budget - search_cost - (ORACLE_REMASK - 1)
-        draft = fill(harness, initial, draft_nfe, block_size=block_size)
-        draft_passed = correct(harness.decode_state(draft), example["answer"])
-        eos = harness.tokenizer.eos_token_id
-        live = draft.index(eos) + 1 if eos in draft else len(draft)
-        initial_remasks = sorted(random.sample(range(max(live, ORACLE_REMASK)), ORACLE_REMASK))
-        for pos in initial_remasks:
-            draft[pos] = harness.mask_id
-        learned = verifier if arm == "vgb_short" else None
-        if arm == "vgb_short" and learned is None:
-            raise ValueError("vgb_short requires a learned verifier.")
-        oracle = Oracle(harness, oracle_steps, seed, constant=arm == "vgb_oracle_constant", learned=learned)
+    if arm == "vgb_oracle":
+        mc = MathHarness(harness.model, harness.tokenizer, harness.prompt, harness.mask_id,
+                         steps * VALUES_PER_MOVE * MC_DRAWS * mc_steps)
+        oracle = Oracle(mc, mc_steps, seed)
         verifier = oracle
-    else:
-        draft_nfe = ((budget - search_cap) // 2 // block_size) * block_size
-        draft = fill(harness, initial, draft_nfe, block_size=block_size, end=draft_nfe)
     if verifier is None:
-        raise ValueError(f"{arm} requires a verifier.")
-    counts = Counter()
-    before = harness.nfe
-    verifier_before = learned.num_state_evaluations if learned is not None else 0
+        raise ValueError(f"{arm} requires a value model.")
+    draft_nfe = ((budget - search_cap) // 2 // block_size) * block_size
+    draft = fill(harness, initial, draft_nfe, block_size=block_size, end=draft_nfe)
     sampler = sample_vgb_momentum if arm == "vgb_momentum" else sample_vgb
-    row, = sampler(harness, AnswerTask(draft), [example], CountingVerifier(verifier, counts),
-                   dict(GUIDE, max_steps=steps))
+    harness.reuse_features = oracle is None
+    try:
+        row, = sampler(harness, AnswerTask(draft), [example], verifier, dict(GUIDE, max_steps=steps))
+    finally:
+        harness.reuse_features = False
+        harness.recent.clear()
     walk = row["stats"]
-    search_nfe = harness.nfe - before
-    oracle_nfe = oracle.nfe if oracle else 0
-    if search_nfe != walk["nfe"] + oracle_nfe or search_nfe > search_cap:
-        raise RuntimeError("VGB search and oracle ledgers disagree.")
-    verifier_nfe = counts[id(example)] if learned is not None else 0
-    if learned is not None and verifier_nfe != learned.num_state_evaluations - verifier_before:
-        raise RuntimeError("Learned verifier ledgers disagree.")
+    walk_nfe = harness.nfe - draft_nfe
+    if walk_nfe != walk["nfe"] or walk_nfe != steps:
+        raise RuntimeError("VGB proposal ledger differs from the walk schedule.")
     tail_nfe = budget - harness.nfe
-    if oracle is not None and (search_nfe != search_cost or tail_nfe != ORACLE_REMASK - 1):
-        raise RuntimeError("Late oracle cost differs from the four-state MC schedule.")
-    state = fill(harness, row["state"], tail_nfe, block_size=len(initial) if oracle else block_size)
-    trace = row["trajectory"] + [row["state"], state]
-    diagnostic = walk_diagnostics(harness, trace, example["answer"])
+    state = fill(harness, row["state"], tail_nfe, block_size=block_size)
+    diagnostic = walk_diagnostics(harness, row["trajectory"] + [row["state"], state], example["answer"])
     if diagnostic["backtracks"] != walk["backward"]:
         raise RuntimeError("VGB trajectory and backward-move count disagree.")
-    return state, dict(search_nfe=search_nfe, completion_nfe=draft_nfe + tail_nfe,
-                       draft_nfe=draft_nfe, tail_nfe=tail_nfe, walk_nfe=walk["nfe"],
-                       oracle_nfe=oracle_nfe, oracle_value_requests=counts[id(example)] if oracle else 0,
-                       verifier_nfe=verifier_nfe,
-                       initial_remask_positions=initial_remasks, draft_passed=draft_passed,
-                       draft_right_final_wrong=bool(draft_passed and not correct(harness.decode_state(state),
-                                                                                example["answer"])),
-                       move_accept_rate=(walk["forward"] + walk["backward"]) / walk["nfe"],
-                       terminal_accept_rate=(walk["terminal_accepts"] / walk["terminal_checks"]
-                                             if walk["terminal_checks"] else None),
+    oracle_nfe = oracle.harness.nfe if oracle else 0
+    return state, dict(search_nfe=walk_nfe + oracle_nfe, completion_nfe=draft_nfe + tail_nfe,
+                       draft_nfe=draft_nfe, tail_nfe=tail_nfe, walk_nfe=walk_nfe,
+                       oracle_nfe=oracle_nfe, oracle_value_requests=oracle.requests if oracle else 0,
+                       move_accept_rate=(walk["forward"] + walk["backward"]) / walk_nfe,
                        **diagnostic, walk_stats=walk)
 
 
 @torch.inference_mode()
-def decode(harness, example, arm, length, seed, search_cap=0, verifier=None, oracle_steps=1,
-           block_size=BLOCK):
+def decode(harness, example, arm, length, seed, search_cap=0, verifier=None, mc_steps=MC_STEPS,
+           oracle_walks=ORACLE_WALKS, bon_n=4, block_size=BLOCK):
     random.seed(seed)
     torch.manual_seed(seed)
     initial = [harness.mask_id] * length
+    costs = dict(search_nfe=0, completion_nfe=harness.budget, draft_nfe=0, tail_nfe=harness.budget,
+                 walk_nfe=0, oracle_nfe=0, oracle_value_requests=0, remasks=[], backtracks=0,
+                 move_accept_rate=None, right_then_wrong_flips=0, correct_to_different_box=0)
     if arm in BASELINES:
         state = fill(harness, initial, harness.budget, BASELINES[arm], block_size)
-        costs = dict(search_nfe=0, completion_nfe=harness.nfe, draft_nfe=0, tail_nfe=harness.nfe,
-                     walk_nfe=0, oracle_nfe=0, verifier_nfe=0, remasks=[], backtracks=0,
-                     move_accept_rate=None, terminal_accept_rate=None, right_then_wrong_flips=0,
-                     correct_to_different_box=0)
+    elif arm == "bon":
+        if verifier is None:
+            raise ValueError("BoN requires a value model.")
+        steps, remainder = divmod(harness.budget, bon_n)
+        candidates = []
+        for i in range(bon_n):
+            torch.manual_seed(seed_for(seed, "bon", i))
+            candidates.append(fill(harness, initial, steps + (i < remainder), block_size=block_size))
+        scores = verifier.values([example] * bon_n, candidates, harness)
+        winner = max(range(bon_n), key=scores.__getitem__)
+        state = candidates[winner]
+        costs.update(bon_candidates=bon_n, bon_winner=winner, bon_scores=scores)
     else:
         state, costs = guided(harness, initial, example, arm, search_cap, verifier, seed,
-                              oracle_steps, block_size)
-    if (harness.nfe != harness.budget or harness.nfe != costs["search_nfe"] + costs["completion_nfe"]
+                              mc_steps, oracle_walks, block_size)
+    model_nfe = harness.nfe + costs["oracle_nfe"]
+    if (harness.nfe != harness.budget or model_nfe != costs["search_nfe"] + costs["completion_nfe"]
             or harness.mask_id in state):
-        raise RuntimeError("Every completed draw must spend its matched denoiser budget.")
-    return state, dict(model_nfe=harness.nfe, **costs)
+        raise RuntimeError("Denoiser, oracle and completion ledgers disagree.")
+    return state, dict(model_nfe=model_nfe, **costs)
