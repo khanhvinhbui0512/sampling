@@ -1,24 +1,32 @@
-"""Prepare and evaluate the Maze v3 pilot or an independently rerunnable full shard."""
+"""Prepare Maze v3 artifacts and evaluate resumable board-checkpoint units."""
 
 import argparse
 import json
+import shutil
+import subprocess
 from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import datetime, timezone
-from hashlib import blake2b
+from fcntl import flock, LOCK_EX
+from hashlib import blake2b, sha256
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from time import perf_counter
 
 import torch
 
+from .accounting import WEIGHTS
 from .boards import SIDES, board_record, make_boards, unpack_board
-from .evaluation import l2r_target, model_seconds_per_row, value_seconds_per_row
-from .potentials import FULL_POTENTIALS, PILOT_POTENTIALS, held_out_partials, potential_error
-from .samplers import CONTROL_ARMS, EXACT_ARM, GUIDED_ARMS, run_stream
+from .evaluation import Fidelity, Proposal, l2r_target
+from .potentials import FULL_POTENTIALS, PILOT_POTENTIALS, PotentialSpec, potential_error
+from .samplers import CONTROL_ARMS, GUIDED_ARMS, REFERENCE_ARMS, diagnostic_families, run_stream
 from .training import SEEDS, load_checkpoint, prepare_checkpoints
 
 
-BUDGETS = (32, 128, 512, 2048)
+PROTOCOL = "maze-v3-r1"
+BUDGET_MULTIPLIERS = (2, 8, 32, 128)
 BOARD_SEED = 20261214
+REPO = Path(__file__).resolve().parents[3]
 
 
 def timing(path):
@@ -42,43 +50,104 @@ def read_json(path):
 
 
 def write_json(path, value):
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(value, separators=(",", ":")) + "\n")
+    with NamedTemporaryFile(mode="w", dir=path.parent, prefix=f".{path.name}.", delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump(value, stream, separators=(",", ":"), allow_nan=False)
+            stream.write("\n")
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
     temporary.replace(path)
 
 
-def prepare(out, pilot, steps, device):
+@contextmanager
+def artifact_lock(path):
+    with path.open("a") as stream:
+        flock(stream.fileno(), LOCK_EX)
+        yield
+
+
+def source_code_hash():
+    shared = ("algorithms/algorithm_utils.py", "algorithms/cars.py", "algorithms/smc.py",
+              "algorithms/vgb_candidates.py", "algorithms/vgb_terminal.py", "maze/task.py", "maze/model.py")
+    files = [*(REPO / "src/maze/v3").glob("*.py"), *(REPO / "src" / name for name in shared)]
+    digest = sha256()
+    for path in sorted(files):
+        digest.update(path.relative_to(REPO).as_posix().encode() + b"\0")
+        digest.update(sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def source_revision():
+    if (REPO / ".git").exists() and shutil.which("git"):
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True)
+        status = subprocess.check_output(
+            ["git", "--no-optional-locks", "status", "--porcelain"], cwd=REPO, text=True,
+        )
+        return dict(commit=commit.strip(), dirty=bool(status.strip()))
+    path = REPO / "SOURCE_COMMIT"
+    return dict(source_commit_file=path.read_text().strip())
+
+
+def arm_metadata(pilot):
+    labels = {
+        "plugin": ("Plug-in", "#555555"),
+        "plugin_exclusion": ("Plug-in + exclusion", "#333333"),
+        "l2r_exclusion": ("L2R + exclusion", "#737373"),
+        "vgb": ("VGB", "#0072B2"),
+        "vgb_momentum": ("VGB-Momentum", "#D55E00"),
+        "smc4": ("SMC (N=4)", "#00855F"),
+        "smc16": ("SMC (N=16)", "#A3418D"),
+        "cars_terminal": ("CARS terminal-only", "#007B9E"),
+        "cars_pruning": ("CARS + pruning", "#9A6700"),
+    }
+    arms = {}
+    for arm in (*CONTROL_ARMS, *GUIDED_ARMS):
+        label, color = labels[arm]
+        if pilot and arm.startswith("vgb"):
+            arms[f"{arm}_2h"] = dict(label=f"{label} (2H)", color=color, max_steps_h=2)
+            arms[f"{arm}_8h"] = dict(label=f"{label} (8H)", color=color, max_steps_h=8)
+        else:
+            arms[arm] = dict(label=label, color=color, max_steps_h=8 if arm.startswith("vgb") else None)
+    for arm, row in arms.items():
+        row.update(exclusion=arm.endswith("_exclusion"), reference=arm in REFERENCE_ARMS)
+    return arms
+
+
+def prepare(root, pilot, steps, device):
+    specs = PILOT_POTENTIALS if pilot else FULL_POTENTIALS
+    config = dict(protocol=PROTOCOL, mode="pilot" if pilot else "full", train_steps=steps,
+                  code_hash=source_code_hash(), potentials=[asdict(spec) for spec in specs])
+    key = sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+    out = root / f"prepared-{key}"
     out.mkdir(parents=True, exist_ok=True)
     stage = timing(out / "preparation-timing.jsonl")
     manifest_path = out / "manifest.json"
-    mode = "pilot" if pilot else "full"
-    if manifest_path.exists():
-        manifest = read_json(manifest_path)
-        if manifest["mode"] != mode or manifest["train_steps"] != steps:
-            raise ValueError("Preparation directory belongs to a different mode or training schedule.")
-    else:
-        specs = PILOT_POTENTIALS if pilot else FULL_POTENTIALS
-        manifest = dict(protocol="maze-v3", mode=mode, train_steps=steps, board_seed=BOARD_SEED,
-                        checkpoints=list(SEEDS), draws=[0] if pilot else [0, 1],
-                        budgets=list(BUDGETS[:-1] if pilot else BUDGETS),
-                        arms={spec.name: [*CONTROL_ARMS, *GUIDED_ARMS,
-                                          *([EXACT_ARM] if spec.name == "exact" else [])]
-                              for spec in specs}, boards=[])
-        board_dir = out / "boards"
-        board_dir.mkdir(exist_ok=True)
-        for side in ((10,) if pilot else SIDES):
-            with stage("generate_boards", side=side):
-                boards = make_boards(side, 8 if pilot else 64, "eval", BOARD_SEED)
-            for board in boards:
-                with stage("count_and_enumeration_artifact", board=board.key):
-                    record = board_record(board)
-                    file = f"boards/{board.key}.json"
-                    write_json(out / file, record)
-                    manifest["boards"].append(dict(board=board.key, side=side, file=file,
-                                                   n_valid=board.n_valid, enumerable=record["routes"] is not None))
-        write_json(manifest_path, manifest)
-    with stage("prepare_checkpoints"):
-        prepare_checkpoints(out, steps=steps, learned=not pilot, device=device, stage=stage)
+    with artifact_lock(out / ".prepare.lock"):
+        if not manifest_path.exists():
+            manifest = dict(**config, preparation_key=key, source=source_revision(),
+                            board_seed=BOARD_SEED, checkpoints=list(SEEDS), draws=[0] if pilot else [0, 1],
+                            budget_multipliers=list(BUDGET_MULTIPLIERS), verifier_weights=list(WEIGHTS),
+                            arms=arm_metadata(pilot), boards=[])
+            (out / "boards").mkdir(exist_ok=True)
+            for side in SIDES:
+                count = (8 if side == 10 else 1) if pilot else 64
+                with stage("generate_boards", side=side):
+                    boards = make_boards(side, count, "eval", BOARD_SEED)
+                for board in boards:
+                    with stage("write_board", board=board.key, side=side):
+                        record = board_record(board)
+                        file = f"boards/{board.key}.json"
+                        write_json(out / file, record)
+                        manifest["boards"].append(dict(board=board.key, side=side, file=file, horizon=board.horizon,
+                                                       n_valid=board.n_valid))
+            write_json(manifest_path, manifest)
+        sizes = sorted({spec.samples for spec in specs if spec.samples})
+        with stage("prepare_checkpoints"):
+            prepare_checkpoints(out, steps=steps, sizes=sizes, device=device, stage=stage)
+    print(f"prepared_dir={out.resolve()}", flush=True)
+    return out
 
 
 def stream_seed(checkpoint, board, draw):
@@ -86,72 +155,80 @@ def stream_seed(checkpoint, board, draw):
     return int.from_bytes(blake2b(key, digest_size=8).digest(), "big") % (2 ** 63)
 
 
+def evaluate_unit(prepared, manifest, entry, checkpoint, checkpoint_data, stage):
+    model, learned, validation = checkpoint_data
+    context = dict(board=entry["board"], checkpoint=checkpoint, side=entry["side"])
+    board, routes = unpack_board(read_json(prepared / entry["file"]))
+    budgets = tuple(h * board.horizon for h in manifest["budget_multipliers"])
+    with stage("l2r_target", **context):
+        endings, guide, target = l2r_target(model, board, routes)
+        fidelity = Fidelity(target)
+        proposal = Proposal(model, board)
+        families = list(diagnostic_families(board, proposal, endings, guide))
+    controls, rows = {}, []
+    for parameters in manifest["potentials"]:
+        spec = PotentialSpec(**parameters)
+        with stage("potential_error", potential=spec.name, **context):
+            error = potential_error(spec.bind(board, proposal, endings, guide, learned), families)
+        for draw in manifest["draws"]:
+            seed = stream_seed(checkpoint, entry["board"], draw)
+            for arm, options in manifest["arms"].items():
+                keys = dict(arm=arm, potential=spec.name, draw=draw, **context)
+                reused = (draw, arm) in controls
+                if reused:
+                    result = controls[draw, arm]
+                else:
+                    with stage("sample", **keys):
+                        result = run_stream(
+                            model, board, None if arm in CONTROL_ARMS else spec, arm,
+                            seed, budgets, endings, guide, learned, None if options["exclusion"] else fidelity,
+                            vgb_steps=options["max_steps_h"],
+                        )
+                    if arm in CONTROL_ARMS:
+                        controls[draw, arm] = result
+                points = [{**point, "budget_h": point["budget"] // board.horizon} for point in result["curve"]]
+                rows.append(dict(**keys, draw_seed=seed, n_valid=board.n_valid, horizon=board.horizon,
+                                 error=error, value_validation=validation.get(spec.samples),
+                                 reused_control=reused, counts=result["counts"], stop=result["stop"], curve=points,
+                                 wall_seconds=0.0 if reused else result["wall_seconds"]))
+    return rows
+
+
+@torch.inference_mode()
 def evaluate(prepared, out, pilot, shard, shard_count, device):
     manifest = read_json(prepared / "manifest.json")
-    if manifest["protocol"] != "maze-v3" or manifest["mode"] != ("pilot" if pilot else "full"):
-        raise ValueError(f"Prepared artifacts do not match the requested evaluation mode: {prepared}")
-    specs = PILOT_POTENTIALS if pilot else FULL_POTENTIALS
-    out.mkdir(parents=True, exist_ok=True)
-    suffix = f"{shard:04d}-of-{shard_count:04d}"
-    output = out / f"shard-{suffix}.jsonl"
-    temporary = output.with_suffix(".jsonl.tmp")
-    stage = timing(out / f"timing-{suffix}.jsonl")
-    budgets = tuple(manifest["budgets"])
-    write_json(out / f"manifest-{suffix}.json", manifest)
-    with stage("evaluate", shard=shard), temporary.open("w") as ledger:
-        for checkpoint_idx, checkpoint in enumerate(manifest["checkpoints"]):
-            jobs = [entry for i, entry in enumerate(manifest["boards"])
-                    if (checkpoint_idx * len(manifest["boards"]) + i) % shard_count == shard]
-            if not jobs:
+    if (manifest["protocol"] != PROTOCOL or manifest["mode"] != ("pilot" if pilot else "full")
+            or manifest["code_hash"] != source_code_hash()):
+        raise ValueError(f"Prepared artifacts do not match the requested mode and current code: {prepared}")
+    units = out / "units"
+    units.mkdir(parents=True, exist_ok=True)
+    manifest_path = out / "manifest.json"
+    with artifact_lock(out / ".manifest.lock"):
+        if manifest_path.exists() and read_json(manifest_path) != manifest:
+            raise ValueError(f"Output directory already belongs to a different manifest: {out}")
+        if not manifest_path.exists():
+            write_json(manifest_path, manifest)
+    stage = timing(out / f"timing-{shard:04d}-of-{shard_count:04d}.jsonl")
+    boards = manifest["boards"]
+    for checkpoint_idx, checkpoint in enumerate(manifest["checkpoints"]):
+        checkpoint_data = None
+        for i, entry in enumerate(boards):
+            if (checkpoint_idx * len(boards) + i) % shard_count != shard:
                 continue
-            with stage("load_checkpoint", checkpoint=checkpoint):
-                model, learned = load_checkpoint(prepared / f"checkpoint-{checkpoint}.pt", device)
-            for entry in jobs:
-                board_key = entry["board"]
-                context = dict(board=board_key, checkpoint=checkpoint, side=entry["side"])
-                with stage("load_board", **context):
-                    board, routes = unpack_board(read_json(prepared / entry["file"]))
-                with stage("l2r_likelihood", **context):
-                    target = l2r_target(model, board, routes)
-                with stage("model_calibration", **context):
-                    states, exact = held_out_partials(board)
-                    model_time = model_seconds_per_row(model, board, states)
-                controls = {}
-                for spec in specs:
-                    with stage("potential_error_and_calibration", potential=spec.name, **context):
-                        error = potential_error(spec.bind(board, learned), states, exact)
-                        value_time = value_seconds_per_row(spec.bind(board, learned), states)
-                        weight = value_time / model_time
-                    for draw in manifest["draws"]:
-                        seed = stream_seed(checkpoint, board_key, draw)
-                        for arm in manifest["arms"][spec.name]:
-                            keys = dict(arm=arm, potential=spec.name, draw=draw, **context)
-                            if (draw, arm) in controls:
-                                result = controls[draw, arm]
-                                reused = True
-                            else:
-                                with stage("sample", **keys):
-                                    result = run_stream(model, board, spec.bind(board, learned), arm,
-                                                        seed, budgets, weight, target)
-                                if arm in CONTROL_ARMS:
-                                    controls[draw, arm] = result
-                                reused = False
-                            points = [
-                                {**point, "verifier_weight": weight}
-                                if reused and point["cost_mode"] == "adjusted" else point
-                                for point in result["curve"]
-                            ]
-                            row = dict(
-                                **keys, draw_seed=seed, n_valid=board.n_valid, enumerable=routes is not None,
-                                error=error, model_seconds_per_row=model_time, value_seconds_per_row=value_time,
-                                reused_control=reused, counts=result["counts"], stop=result["stop"], curve=points,
-                                wall_seconds=0.0 if reused else result["wall_seconds"],
-                            )
-                            print(json.dumps(row), file=ledger)
-                ledger.flush()
-                print(f"maze-v3 shard={shard} checkpoint={checkpoint} board={board_key} side={board.side}",
-                      flush=True)
-    temporary.replace(output)
+            board = entry["board"]
+            path = units / f"{board}-{checkpoint}.json"
+            if path.exists():
+                continue
+            with artifact_lock(path.with_suffix(".lock")):
+                if path.exists():
+                    continue
+                if checkpoint_data is None:
+                    with stage("load_checkpoint", checkpoint=checkpoint):
+                        checkpoint_data = load_checkpoint(prepared / f"checkpoint-{checkpoint}.pt", device)
+                with stage("unit", shard=shard, board=board, checkpoint=checkpoint, side=entry["side"]):
+                    rows = evaluate_unit(prepared, manifest, entry, checkpoint, checkpoint_data, stage)
+                    write_json(path, dict(board=board, checkpoint=checkpoint, rows=rows))
+                print(f"maze-v3 shard={shard} checkpoint={checkpoint} board={board} side={entry['side']}", flush=True)
 
 
 def main():
@@ -161,7 +238,8 @@ def main():
     mode.add_argument("--full", action="store_true")
     parser.add_argument("--stage", choices=("all", "prepare", "evaluate"), default="all")
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--prepared-dir", type=Path)
+    parser.add_argument("--prepared-dir", type=Path,
+                        help="Preparation root for prepare/all, or exact prepared-* directory for evaluate")
     parser.add_argument("--shard-index", type=int, default=0)
     parser.add_argument("--shard-count", type=int, default=1)
     parser.add_argument("--train-steps", type=int)
@@ -171,13 +249,15 @@ def main():
         parser.error("shard index must be in [0, shard count)")
     if args.shard_count > 1 and (args.pilot or args.stage != "evaluate"):
         parser.error("only full evaluation can be sharded; prepare shared artifacts first")
+    if args.stage == "evaluate" and args.prepared_dir is None:
+        parser.error("--stage evaluate requires --prepared-dir")
     steps = (450 if args.pilot else 1200) if args.train_steps is None else args.train_steps
     if steps < 1:
         parser.error("train steps must be positive")
     torch.set_num_threads(2)
     prepared = args.prepared_dir or args.output_dir
     if args.stage in {"all", "prepare"}:
-        prepare(prepared, args.pilot, steps, args.device)
+        prepared = prepare(prepared, args.pilot, steps, args.device)
     if args.stage in {"all", "evaluate"}:
         evaluate(prepared, args.output_dir, args.pilot, args.shard_index, args.shard_count, args.device)
 

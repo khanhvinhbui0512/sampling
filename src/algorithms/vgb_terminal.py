@@ -19,6 +19,7 @@ from .algorithm_utils import (
     terminal_on_eos,
     terminal_state,
     values_for_states,
+    values_with_cache,
 )
 from .vgb_candidates import (
     build_mdm_candidates,
@@ -197,6 +198,7 @@ def sample_state_value_mdm(harness, task, examples, verifier=None, config=None, 
     stats = [state_value_stats() for _ in examples]
     stop_on_eos = terminal_on_eos(config)
     max_steps = budgeted_max_steps(config, task, examples, states, harness)
+    cache_current = float(config["lambda"] if config.get("lambda") is not None else 0.0) == 0.0
 
     def eligible_leaf(idx):
         if inspect_leaf is None:
@@ -248,10 +250,20 @@ def sample_state_value_mdm(harness, task, examples, verifier=None, config=None, 
         for idx in ready:
             stats[idx]["nfe"] += 1
 
-        current_values = values_for_states(task, harness, verifier, active_examples, active_states, config=config)
+        if cache_current:
+            current_values = values_with_cache(
+                task, harness, verifier, active_examples, active_states,
+                [state_values[idx] for idx in ready], config,
+            )
+        else:
+            current_values = values_for_states(
+                task, harness, verifier, active_examples, active_states, config=config,
+            )
         for local_idx, idx in enumerate(ready):
             if state_values[idx] is not None:
                 current_values[local_idx] = max(float(state_values[idx]), value_epsilon(config))
+            elif cache_current:
+                state_values[idx] = current_values[local_idx]
 
         fwd_groups, f_masses, bwd_groups, b_masses = build_state_value_candidates(
             task,

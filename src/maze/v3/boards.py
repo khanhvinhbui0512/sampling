@@ -8,9 +8,10 @@ from ..task import EOS, MASK, PAD, SYMBOLS, CompletionValue, Maze
 
 
 SIDES = (10, 15)
-DENSITY = {10: 0.16, 15: 0.20}
+DENSITY = {10: 0.16, 15: 0.26}
 SLACKS = (0, 2, 4)
 ENUM_LIMIT = 50_000
+MIN_ROUTES = 200
 MODEL_SIDE = max(SIDES)
 MODEL_HORIZON = 2 * (MODEL_SIDE - 1) + max(SLACKS) + 1
 
@@ -75,9 +76,12 @@ def make_boards(side, count, split, seed):
             continue
         if maze.distance[maze.start] != shortest:
             continue
-        slack = SLACKS[len(boards) % len(SLACKS)]
-        board = Board.build(maze, shortest + slack + 1)
-        if board.n_valid < 200 or (split == "eval" and slack == 0 and board.n_valid > ENUM_LIMIT):
+        slacks = SLACKS[len(boards) % len(SLACKS):] + SLACKS[:len(boards) % len(SLACKS)]
+        for slack in slacks:
+            board = Board.build(maze, shortest + slack + 1)
+            if MIN_ROUTES <= board.n_valid <= ENUM_LIMIT:
+                break
+        else:
             continue
         boards.append(board)
         if len(boards) == count:

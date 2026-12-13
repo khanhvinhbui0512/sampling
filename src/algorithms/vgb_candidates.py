@@ -567,7 +567,7 @@ def _build_state_value_backward_candidates(task, harness, verifier, examples, st
                 "state": parent,
                 "weight": 0.0,
                 "_log_weight": float(log_weight),
-                "state_value": float(parent_value),
+                **({"state_value": float(parent_value)} if lam > 0.0 else {}),
                 "pos": block,
             }
         )

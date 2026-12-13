@@ -247,6 +247,19 @@ def values_for_states(task, harness, verifier, examples, states, config=None):
     return values
 
 
+def values_with_cache(task, harness, verifier, examples, states, cached, config):
+    """Resolve only missing values, preserving the batch's order."""
+    values = list(cached)
+    missing = [idx for idx, value in enumerate(values) if value is None]
+    if missing:
+        batch_examples = [examples[idx] for idx in missing]
+        batch_states = [states[idx] for idx in missing]
+        scores = values_for_states(task, harness, verifier, batch_examples, batch_states, config=config)
+        for idx, value in zip(missing, scores):
+            values[idx] = value
+    return values
+
+
 def normalize_forward_mode(mode):
     mode = mode or "random"
     if mode not in {"random", "high_conf", "top_margin"}:

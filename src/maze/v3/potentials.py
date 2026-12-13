@@ -1,9 +1,8 @@
-"""Intermediate potentials on the completion-probability scale."""
+"""Deterministic L2R completion guides and sibling diagnostics."""
 
 from dataclasses import dataclass
-from functools import lru_cache
 from hashlib import blake2b
-from math import exp, inf
+from math import exp
 from random import Random
 
 import numpy as np
@@ -11,64 +10,115 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from ..task import ACTIONS, EOS, MASK, PAD, CompletionValue
-from .boards import MODEL_HORIZON, MODEL_SIDE, draw_uniform
+from ..task import ACTIONS, EOS, MASK, PAD
+from .boards import MODEL_HORIZON, MODEL_SIDE
+from .evaluation import fixed_ending
 
 
 class Lookahead:
-    """Follow the revealed prefix and h more slots, then ignore walls and tokens."""
+    """Sum base-model mass to depth h, with a Manhattan boundary value of one."""
 
-    def __init__(self, maze, depth):
-        if depth < 0:
-            raise ValueError("Lookahead depth must be nonnegative.")
-        self.maze = maze
+    def __init__(self, board, proposal, endings, depth):
+        self.board = board
+        self.proposal = proposal
+        self.endings = endings
         self.depth = depth
-        self.exact = CompletionValue(maze) if depth == inf else None
+        self.root = (MASK,) * board.horizon
+        self.cache = {}
+        self.transitions = {}
 
-        @lru_cache(maxsize=8192)
-        def visit(cell, suffix, left):
+    def cell(self, state, pos):
+        maze = self.board.maze
+        cell = maze.start
+        for token in state[:pos]:
             if cell == maze.goal:
-                return (1.0 / MASK ** suffix.count(MASK)
-                        if suffix and suffix[0] in (EOS, MASK)
-                        and all(t in (PAD, MASK) for t in suffix[1:]) else 0.0)
-            distance = sum(abs(a - b) for a, b in zip(cell, maze.goal))
-            if distance >= len(suffix):
-                return 0.0
-            if left == 0:
-                return 1.0
-            token, rest = suffix[0], suffix[1:]
-            if token == MASK:
-                return sum(visit(dest, rest, left - 1) for dest in maze.moves[cell]
-                           if dest is not None) / MASK
-            if token in range(len(ACTIONS)) and maze.moves[cell][token] is not None:
-                return visit(maze.moves[cell][token], rest, left - 1)
-            return 0.0
+                return None
+            cell = maze.moves[cell][token]
+            if cell is None:
+                return None
+        return cell
 
-        self.visit = visit
+    def __call__(self, states):
+        pending, edges = set(), {}
+        requested = [(state, self.depth) for state in states]
 
-    def __call__(self, state):
-        if self.exact is not None:
-            return self.exact(state)
-        prefix = state.index(MASK) if MASK in state else len(state)
-        return self.visit(self.maze.start, tuple(state), prefix + self.depth)
+        def add(key):
+            if key not in self.cache:
+                pending.add(key)
+
+        for key in requested:
+            add(key)
+        while pending:
+            batch, pending = sorted(pending), set()
+            model_keys, model_states, next_states = [], [], []
+            for key in batch:
+                if key in self.cache or key in edges:
+                    continue
+                state, depth = key
+                if state == self.root:
+                    # Conditioning on the fixed ending precedes the h action steps.
+                    edges[key] = [(p, (fixed_ending(self.board.horizon, end), depth))
+                                  for end, p in self.endings]
+                    for _, child in edges[key]:
+                        add(child)
+                    continue
+                end = state.index(EOS)
+                pos = state.index(MASK) if MASK in state else end
+                cell = self.cell(state, pos)
+                goal, left = self.board.maze.goal, end - pos
+                if cell is None:
+                    self.cache[key] = 0.0
+                    continue
+                distance = abs(cell[0] - goal[0]) + abs(cell[1] - goal[1])
+                if left == 0 or cell == goal or distance > left or (left - distance) % 2:
+                    self.cache[key] = float(left == 0 and cell == goal)
+                    continue
+                if depth == 0:
+                    self.cache[key] = 1.0
+                    continue
+                children = [(token, (state[:pos] + (token,) + state[pos + 1:], depth - 1))
+                            for token, dest in enumerate(self.board.maze.moves[cell]) if dest is not None]
+                model_keys.append(key)
+                model_states.append(state)
+                next_states.append(children)
+            missing = list(dict.fromkeys(state for state in model_states if state not in self.transitions))
+            self.transitions.update(zip(missing, self.proposal.action_probs(missing)))
+            for key, state, children in zip(model_keys, model_states, next_states):
+                row = self.transitions[state]
+                edges[key] = [(row[token], child) for token, child in children]
+                for _, child in edges[key]:
+                    if child not in edges:
+                        add(child)
+
+        def mass(key):
+            if key not in self.cache:
+                self.cache[key] = sum(p * mass(child) for p, child in edges[key])
+            return self.cache[key]
+
+        values = [mass(key) for key in requested]
+        if len(self.cache) > 150_000:
+            self.cache.clear()
+            self.transitions.clear()
+        return values
 
 
 class Noisy:
-    def __init__(self, board, sigma, q):
-        if sigma < 0 or not 0 <= q <= 1:
-            raise ValueError("Expected sigma >= 0 and q in [0, 1].")
-        self.exact = CompletionValue(board.maze)
+    def __init__(self, board, exact, sigma, q):
+        self.exact = exact
         self.board_key = board.key.encode()
         self.sigma = sigma
         self.q = q
 
-    def __call__(self, state):
-        digest = blake2b(self.board_key + bytes(state), digest_size=16).digest()
-        rng = Random(int.from_bytes(digest, "big"))
-        value = self.exact(state)
-        if rng.random() < self.q:
-            value = 0.0 if value else MASK ** -state.count(MASK)
-        return value * exp(self.sigma * rng.gauss(0.0, 1.0))
+    def __call__(self, states):
+        values = []
+        for state in states:
+            digest = blake2b(self.board_key + bytes(state), digest_size=16).digest()
+            rng = Random(int.from_bytes(digest, "big"))
+            value = self.exact(state)
+            if rng.random() < self.q:
+                value = 0.0 if value else len(ACTIONS) ** -state.count(MASK)
+            values.append(value * exp(self.sigma * rng.gauss(0.0, 1.0)))
+        return values
 
 
 class ValueNet(nn.Module):
@@ -94,9 +144,9 @@ class Learned:
 
     @torch.inference_mode()
     def __call__(self, states):
-        padded = [tuple(state) + (PAD,) * (MODEL_HORIZON - len(state)) for state in states]
+        padded = [state + (PAD,) * (MODEL_HORIZON - len(state)) for state in states]
         logits = self.model(self.board.expand(len(states), -1), torch.tensor(padded))
-        return logits.sigmoid().tolist()
+        return logits.double().sigmoid().clamp_min(torch.finfo(torch.float64).tiny).tolist()
 
 
 @dataclass(frozen=True)
@@ -107,50 +157,29 @@ class PotentialSpec:
     q: float = 0.0
     samples: int = 0
 
-    def bind(self, board, learned):
+    def bind(self, board, proposal, endings, exact, learned):
         if self.samples:
             return Learned(board, learned[self.samples])
         if self.name == "exact":
-            scalar = CompletionValue(board.maze)
-        elif self.name.startswith("lookahead"):
-            scalar = Lookahead(board.maze, self.depth)
-        else:
-            scalar = Noisy(board, self.sigma, self.q)
-        return lambda states: [scalar(state) for state in states]
+            return exact.values
+        if self.name.startswith("lookahead"):
+            return Lookahead(board, proposal, endings, self.depth)
+        return Noisy(board, exact, self.sigma, self.q)
 
 
 LEARNED_SIZES = (1_000, 10_000, 100_000)
 EXACT = PotentialSpec("exact")
 PILOT_POTENTIALS = (EXACT, PotentialSpec("lookahead-2", depth=2),
-                    PotentialSpec("noisy-s1-q0", sigma=1.0))
+                    PotentialSpec("noisy-s1-q0", sigma=1.0),
+                    PotentialSpec("noisy-s1-q0.2", sigma=1.0, q=0.2),
+                    PotentialSpec("learned-10000", samples=10_000))
 FULL_POTENTIALS = (
     EXACT,
     *(PotentialSpec(f"lookahead-{h}", depth=h) for h in (0, 1, 2, 4, 8)),
     *(PotentialSpec(f"noisy-s{s:g}-q{q:g}", sigma=s, q=q)
-      for s in (0.25, 0.5, 1, 2) for q in (0.05, 0.2)),
+      for s in (0.25, 0.5, 1, 2) for q in (0, 0.05, 0.2)),
     *(PotentialSpec(f"learned-{n}", samples=n) for n in LEARNED_SIZES),
 )
-
-
-def held_out_partials(board, pairs=32):
-    """Pair a masked valid route with a corrupted version at the same mask level."""
-    rng = Random(f"maze-v3/diagnostics/{board.key}")
-    exact = CompletionValue(board.maze)
-    states, targets = [], []
-    for pair in range(pairs):
-        route = draw_uniform(board, exact, rng)
-        revealed = rng.randrange(1, board.horizon)
-        positions = (list(range(revealed)) if pair % 2 == 0
-                     else rng.sample(range(board.horizon), revealed))
-        good = [MASK] * board.horizon
-        for pos in positions:
-            good[pos] = route[pos]
-        corrupt = good.copy()
-        for pos in rng.sample(positions, rng.randint(1, min(3, len(positions)))):
-            corrupt[pos] = (good[pos] + rng.randrange(1, MASK)) % MASK
-        states.extend((tuple(good), tuple(corrupt)))
-        targets.extend((exact(good), exact(corrupt)))
-    return states, targets
 
 
 def ranks(values):
@@ -158,22 +187,50 @@ def ranks(values):
     return (np.cumsum(counts) - (counts - 1) / 2)[inverse]
 
 
-def potential_error(predict, states, targets):
-    values = np.asarray(predict(states), dtype=float)
-    targets = np.asarray(targets, dtype=float)
-    feasible = targets > 0
-    positives = int(feasible.sum())
-    negatives = len(feasible) - positives
-    predicted_ranks, exact_ranks = ranks(values), ranks(targets)
-    auc = ((predicted_ranks[feasible].sum() - positives * (positives + 1) / 2)
-           / (positives * negatives)) if positives and negatives else None
-    rho = None
-    if np.ptp(predicted_ranks) and np.ptp(exact_ranks):
-        rho = (1.0 if np.array_equal(predicted_ranks, exact_ranks)
-               else float(np.corrcoef(predicted_ranks, exact_ranks)[0, 1]))
-        rho = max(-1.0, min(1.0, rho))
-    false_zeros = int((values[feasible] == 0).sum())
-    return dict(auc=None if auc is None else float(auc), spearman=rho,
-                epsilon=1.0 - (rho if rho is not None else 0.0),
-                false_zero_rate=false_zeros / positives if positives else None,
-                positives=positives, negatives=negatives)
+def auc_score(values, positives):
+    n_positive = int(positives.sum())
+    n_negative = len(positives) - n_positive
+    if not n_positive or not n_negative:
+        return None
+    return float((ranks(values)[positives].sum() - n_positive * (n_positive + 1) / 2)
+                 / (n_positive * n_negative))
+
+
+def potential_error(predict, families):
+    """Families are (base probabilities, children, V*, is_terminal) at sampled parents."""
+    epsilon, comparisons, auc_sum, false_zeros, positives = [], 0, 0.0, 0, 0
+    all_exact, all_values = [], []
+    states = list(dict.fromkeys(state for _, children, _, terminal in families
+                                if not terminal for state in children))
+    predictions = {}
+    for start in range(0, len(states), 32):
+        batch = states[start:start + 32]
+        predictions.update(zip(batch, predict(batch)))
+    for probs, children, exact, terminal in families:
+        values = np.asarray(exact if terminal else [predictions[child] for child in children], dtype=float)
+        exact = np.asarray(exact, dtype=float)
+        true_weights, estimated = np.asarray(probs) * exact, np.asarray(probs) * values
+        true_weights /= true_weights.sum()
+        # Zero proposal mass means the approximate sampler terminates here.
+        epsilon.append(float(np.abs(true_weights - estimated / estimated.sum()).sum() / 2)
+                       if estimated.any() else 1.0)
+        if terminal:
+            continue
+        feasible = exact > 0
+        n_positive = int(feasible.sum())
+        n_pairs = n_positive * (len(feasible) - n_positive)
+        if n_pairs:
+            auc_sum += n_pairs * auc_score(values, feasible)
+            comparisons += n_pairs
+        positives += n_positive
+        false_zeros += int((values[feasible] == 0).sum())
+        all_exact.extend(exact)
+        all_values.extend(values)
+    truth_ranks, guide_ranks = ranks(all_exact), ranks(all_values)
+    spearman = None
+    if len(truth_ranks) and np.ptp(truth_ranks) and np.ptp(guide_ranks):
+        spearman = (1.0 if np.array_equal(truth_ranks, guide_ranks)
+                    else float(np.corrcoef(truth_ranks, guide_ranks)[0, 1]))
+    return dict(epsilon=float(np.mean(epsilon)), sibling_auc=auc_sum / comparisons if comparisons else None,
+                child_false_zero_rate=false_zeros / positives if positives else None,
+                spearman=spearman, parents=len(epsilon), sibling_pairs=comparisons, positive_children=positives)

@@ -1,7 +1,9 @@
 """Freeze each budget point just before the next unaffordable operation."""
 
 from collections import Counter
-from math import isfinite
+
+
+WEIGHTS = (0.0, 0.1, 1.0)
 
 
 class BudgetExhausted(Exception):
@@ -9,16 +11,12 @@ class BudgetExhausted(Exception):
 
 
 class Accounting:
-    def __init__(self, budgets, verifier_weight, *, oracle_only=False):
+    def __init__(self, budgets):
         if not budgets or tuple(sorted(set(budgets))) != tuple(budgets) or budgets[0] <= 0:
             raise ValueError("Expected strictly increasing positive budgets.")
-        if not isfinite(verifier_weight) or verifier_weight <= 0:
-            raise ValueError("Expected a positive finite measured verifier weight.")
         self.budgets = tuple(budgets)
-        self.weights = (verifier_weight,) if oracle_only else tuple(sorted({0.0, verifier_weight}))
-        self.limit_weight = verifier_weight if oracle_only else 0.0
         self.counts = dict(model_nfe=0, value_calls=0, terminal_checks=0)
-        self.pending = {weight: iter(self.budgets) for weight in self.weights}
+        self.pending = {weight: iter(self.budgets) for weight in WEIGHTS}
         self.next_budget = {weight: next(iterator) for weight, iterator in self.pending.items()}
         self.snapshots = {}
         self.routes = Counter()
@@ -36,41 +34,46 @@ class Accounting:
     def charge(self, kind, rows=1):
         updated = self.counts.copy()
         updated[kind] += rows
-        for weight in self.weights:
+        for weight in WEIGHTS:
             budget = self.next_budget[weight]
-            adjusted = self.cost(updated, weight)
-            while budget is not None and adjusted > budget:
+            while budget is not None and self.cost(updated, weight) > budget:
                 self.freeze(weight, budget)
                 budget = self.next_budget[weight]
-        if self.cost(updated, self.limit_weight) > self.budgets[-1]:
+        if updated["model_nfe"] > self.budgets[-1]:
             raise BudgetExhausted
         self.counts = updated
 
-    def record(self, state):
-        if state is None:
-            self.failed += 1
-        else:
-            self.valid += 1
-            self.routes[tuple(state)] += 1
+    def fail_at_model_limit(self):
+        # A bounded CARS attempt can finish by asking for the next uncached row.
+        # Include that failure wherever the final attempt was affordable.
+        self.failed += 1
+        for weight in WEIGHTS:
+            key = (weight, self.budgets[-1])
+            snapshot = self.snapshots.get(key)
+            if snapshot is not None and snapshot[0] == self.counts:
+                counts, routes, valid, failed = snapshot
+                self.snapshots[key] = counts, routes, valid, failed + 1
 
-    def curves(self, board, target):
+    def record(self, state, count=1):
+        if state is None:
+            self.failed += count
+        else:
+            self.valid += count
+            self.routes[tuple(state)] += count
+
+    def curves(self, board, fidelity=None):
         points = []
-        for weight in self.weights:
+        for weight in WEIGHTS:
             for budget in self.budgets:
                 if (weight, budget) not in self.snapshots:
                     self.freeze(weight, budget)
                 counts, routes, valid, failed = self.snapshots[weight, budget]
-                tv_uniform, tv_l2r = None, None
-                if valid and target is not None:
-                    tv_uniform = 1 - sum(min(n / valid, 1 / board.n_valid) for n in routes.values())
-                    tv_l2r = 1 - sum(min(n / valid, target.get(r, 0.0)) for r, n in routes.items())
                 points.append(dict(
                     cost_mode="model" if weight == 0 else "adjusted", verifier_weight=weight,
                     budget=budget, spent=self.cost(counts, weight), **counts, valid=valid, failed=failed,
                     distinct=len(routes), coverage=len(routes) / board.n_valid,
                     duplicate_share=(valid - len(routes)) / valid if valid else None,
                     failure_share=failed / (valid + failed) if valid + failed else None,
-                    tv_uniform=None if tv_uniform is None else max(0.0, tv_uniform),
-                    tv_l2r=None if tv_l2r is None else max(0.0, tv_l2r),
+                    **(fidelity.metrics(routes, valid) if fidelity is not None else {}),
                 ))
         return points

@@ -6,13 +6,15 @@ import torch
 from torch.nn import functional as F
 
 from ..model import MazeMDM
-from ..task import MASK, PAD, CompletionValue
+from ..task import ACTIONS, EOS, MASK, PAD, CompletionValue
 from .boards import MODEL_HORIZON, MODEL_SIDE, SIDES, draw_uniform, make_boards
-from .potentials import LEARNED_SIZES, ValueNet
+from .potentials import ValueNet, auc_score
 
 
 SEEDS = (461, 462, 463)
 BATCH_SIZE = 64
+VALUE_STEPS = 400
+VALIDATE_EVERY = 20
 
 
 def padded(route):
@@ -59,81 +61,107 @@ def train_base(boards, seed, steps, device):
 
 @torch.inference_mode()
 def rollout_labels(model, boards, total, seed, device):
-    """Save one random intermediate state and the exact outcome per base rollout."""
+    """Draw one intermediate state and an exact success label per base L2R rollout."""
     torch.manual_seed(seed)
     grids = torch.tensor([board.features() for board in boards], device=device, dtype=torch.uint8)
     horizons = torch.tensor([board.horizon for board in boards], device=device)
+    shortest = torch.tensor([board.shortest for board in boards], device=device)
+    slot = torch.arange(MODEL_HORIZON, device=device)
     data = []
-    rollout_batch = 256
-    for start in range(0, total, rollout_batch):
-        size = min(rollout_batch, total - start)
+    for start in range(0, total, 256):
+        size = min(256, total - start)
         owner = torch.randint(len(boards), (size,), device=device)
         features = grids[owner]
-        length = horizons[owner]
-        slot = torch.arange(MODEL_HORIZON, device=device).expand(size, -1)
-        active = slot < length[:, None]
-        state = torch.full_like(slot, PAD).masked_fill(active, MASK)
-        order = torch.rand(size, MODEL_HORIZON, device=device).masked_fill(~active, torch.inf).argsort(1)
-        snapshot = torch.floor(torch.rand(size, device=device) * (length - 1)).long() + 1
-        partial = state.clone()
-        row = torch.arange(size, device=device)
-        for step in range(MODEL_HORIZON):
-            pos = order[:, step]
-            logits = model(features, state)[row, pos]
-            token = torch.multinomial(logits.softmax(-1), 1).squeeze(1)
-            state[row, pos] = torch.where(step < length, token, PAD)
-            partial = torch.where((snapshot == step + 1)[:, None], state, partial)
-        labels = [
-            boards[index].maze.score(tokens[:boards[index].horizon])[1]
-            for index, tokens in zip(owner.tolist(), state.tolist())
-        ]
+        h, low = horizons[owner, None], shortest[owner, None]
+        all_mask = torch.where(slot < h, MASK, PAD)
+        end_logits = model(features, all_mask).log_softmax(-1)[:, :, EOS].double()
+        candidate = (slot >= low) & (slot < h) & ((slot - low) % 2 == 0)
+        end = torch.multinomial(end_logits.masked_fill(~candidate, -torch.inf).softmax(-1), 1)
+        state = torch.where(slot < end, MASK, torch.where(slot == end, EOS, PAD))
+        snapshot = (torch.rand(size, 1, device=device) * (end + 1)).long()
+        partial = torch.where(snapshot == 0, all_mask, state)
+        for pos in range(int(end.max())):
+            active = (end[:, 0] > pos).nonzero(as_tuple=True)[0]
+            logits = model(features[active], state[active])[:, pos, :len(ACTIONS)].double()
+            state[active, pos] = torch.multinomial(logits.softmax(-1), 1).squeeze(1)
+            partial = torch.where(snapshot == pos + 2, state, partial)
+        labels = [boards[index].maze.score(tokens[:boards[index].horizon])[1]
+                  for index, tokens in zip(owner.tolist(), state.tolist())]
         data.append((features.cpu(), partial.to(device="cpu", dtype=torch.uint8),
                      torch.tensor(labels, dtype=torch.float32)))
     return tuple(torch.cat(rows) for rows in zip(*data))
 
 
-def fit_value_nets(data, seed, device):
+def fit_value_nets(data, validation, sizes, seed, device):
     grids, partial, labels = (tensor.to(device, copy=True) for tensor in data)
-    weights, diagnostics = {}, {}
-    for size in LEARNED_SIZES:
+    val_grids, val_partial, val_labels = (tensor.to(device, copy=True) for tensor in validation)
+    positives = val_labels.cpu().numpy().astype(bool)
+    nets, optimizers, best, diagnostics = {}, {}, {}, {}
+    for size in sizes:
         torch.manual_seed(seed + size)
-        net = ValueNet().to(device).train()
-        optimizer = torch.optim.AdamW(net.parameters(), lr=0.001)
-        for _ in range(5):
-            for indices in torch.randperm(size, device=device).split(256):
-                score = net(grids[indices], partial[indices])
-                loss = F.binary_cross_entropy_with_logits(score, labels[indices])
-                optimizer.zero_grad(set_to_none=True)
-                loss.backward()
-                optimizer.step()
-        weights[size] = {key: value.cpu() for key, value in net.state_dict().items()}
-        diagnostics[size] = dict(positives=int(labels[:size].sum().item()), rows=size)
-        print(f"value_checkpoint={seed} size={size} positives={diagnostics[size]['positives']}", flush=True)
-    return weights, diagnostics
-
-
-def prepare_checkpoints(out, *, steps, learned, device, stage):
-    board_count = 384
-    split_seed = 20261214
-    train_boards = [board for side in SIDES for board in make_boards(side, board_count, "train", split_seed)]
-    value_boards = ([board for side in SIDES for board in make_boards(side, 192, "value", split_seed)]
-                    if learned else [])
-    for seed in SEEDS:
-        path = out / f"checkpoint-{seed}.pt"
-        if path.exists():
-            existing = torch.load(path, map_location="cpu", weights_only=True)
-            if existing["seed"] != seed or existing["steps"] != steps or bool(existing["value_weights"]) != learned:
-                raise ValueError(f"Incompatible checkpoint {path}; use a fresh preparation directory.")
+        nets[size] = ValueNet().to(device)
+        optimizers[size] = torch.optim.AdamW(nets[size].parameters(), lr=0.001)
+        diagnostics[size] = dict(positives=int(labels[:size].sum()), rows=size,
+                                 validation_rows=len(val_labels), validation_positives=int(positives.sum()),
+                                 validation_loss=float("inf"))
+    stale_checks = 0
+    for step in range(1, VALUE_STEPS + 1):
+        for size, net in nets.items():
+            net.train()
+            indices = torch.randint(size, (256,), device=device)
+            score = net(grids[indices], partial[indices])
+            loss = F.binary_cross_entropy_with_logits(score, labels[indices])
+            optimizers[size].zero_grad(set_to_none=True)
+            loss.backward()
+            optimizers[size].step()
+        if step % VALIDATE_EVERY:
             continue
+        improved = False
+        for size, net in nets.items():
+            with torch.inference_mode():
+                score = net.eval()(val_grids, val_partial)
+                loss = float(F.binary_cross_entropy_with_logits(score, val_labels))
+            row = diagnostics[size]
+            if loss < row["validation_loss"] - 1e-5:
+                improved = True
+                best[size] = {key: value.detach().cpu().clone() for key, value in net.state_dict().items()}
+                row.update(validation_loss=loss, validation_auc=auc_score(score.cpu().numpy(), positives),
+                           selected_step=step)
+        # Stop the sweep together so every data size gets the same optimizer steps.
+        stale_checks = 0 if improved else stale_checks + 1
+        if stale_checks == 5:
+            break
+    for size, row in diagnostics.items():
+        row["optimizer_steps"] = step
+        print(f"value_checkpoint={seed} size={size} validation_auc={row['validation_auc']} steps={step}",
+              flush=True)
+    return best, diagnostics
+
+
+def prepare_checkpoints(out, *, steps, sizes, device, stage):
+    pending = [seed for seed in SEEDS if not (out / f"checkpoint-{seed}.pt").exists()]
+    if not pending:
+        return
+    split_seed = 20261214
+    train_boards = [board for side in SIDES for board in make_boards(side, 384, "train", split_seed)]
+    value_train, value_val = [], []
+    if sizes:
+        for side in SIDES:
+            boards = make_boards(side, 192, "value", split_seed)
+            value_val.extend(boards[::5])
+            value_train.extend(board for index, board in enumerate(boards) if index % 5)
+    for seed in pending:
+        path = out / f"checkpoint-{seed}.pt"
         with stage("train_base", checkpoint=seed):
             model = train_base(train_boards, seed, steps, device)
         value_weights, diagnostics = {}, {}
-        if learned:
+        if sizes:
             with stage("value_rollouts", checkpoint=seed):
-                data = rollout_labels(model, value_boards, LEARNED_SIZES[-1], seed + 100, device)
+                data = rollout_labels(model, value_train, max(sizes), seed + 100, device)
+                validation = rollout_labels(model, value_val, 4096, seed + 200, device)
             with stage("train_values", checkpoint=seed):
-                value_weights, diagnostics = fit_value_nets(data, seed, device)
-            del data
+                value_weights, diagnostics = fit_value_nets(data, validation, sizes, seed, device)
+            del data, validation
         with stage("save_checkpoint", checkpoint=seed):
             temporary = path.with_suffix(".pt.tmp")
             torch.save(dict(seed=seed, steps=steps, side=MODEL_SIDE, horizon=MODEL_HORIZON,
@@ -151,4 +179,4 @@ def load_checkpoint(path, device):
         net = ValueNet()
         net.load_state_dict(weights)
         learned[size] = net.eval()
-    return model.eval(), learned
+    return model.eval(), learned, checkpoint["value_labels"]
