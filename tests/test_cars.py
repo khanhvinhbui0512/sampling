@@ -137,6 +137,19 @@ class CarsTests(unittest.TestCase):
         self.assertEqual(sample["output"], "")
         self.assertIn("_", sample["last_attempt_output"])
 
+    def test_model_budget_preserves_the_trie_and_bills_only_new_rows(self):
+        harness = ToyHarness()
+        task = ToyTask()
+        cache = {}
+        limited, = sample_cars(harness, task, [{}], config={"max_nfe": 1}, trie_cache=cache)
+        self.assertEqual(limited["stats"]["nfe"], 1)
+        self.assertTrue(limited["stats"]["budget_exhausted"])
+        self.assertFalse(limited["stats"]["accepted"])
+        completed, = sample_cars(harness, task, [{}], config={"max_nfe": 2}, trie_cache=cache)
+        self.assertTrue(completed["stats"]["accepted"])
+        self.assertGreater(completed["stats"]["cache_hits"], 0)
+        self.assertLessEqual(harness.evaluations, 3)
+
     def test_initial_tokens_and_different_lengths_are_preserved(self):
         examples = [{"initial_state": [2, 0]}, {"initial_state": [1, 3]},
                     {"initial_state": [0]}]

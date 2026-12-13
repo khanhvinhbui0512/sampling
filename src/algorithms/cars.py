@@ -103,6 +103,7 @@ def _sample_batch(harness, task, examples, states, prompts, roots, config):
         for state in states
     ]
     initial = [list(state) for state in states]
+    max_nfe = config.get("max_nfe")
     finished = [False] * len(states)
     for idx, state in enumerate(states):
         if terminal_state(harness, state, config):
@@ -132,7 +133,7 @@ def _sample_batch(harness, task, examples, states, prompts, roots, config):
             positions = {idx: masked_positions(states[idx], harness.mask_id)[0] for idx in active}
             need_logits = {}
             for idx in active:
-                if nodes[idx].log_probs is None:
+                if nodes[idx].log_probs is None and (max_nfe is None or stats[idx]["nfe"] < max_nfe):
                     need_logits.setdefault(nodes[idx], idx)
             # Harnesses may require rectangular state tensors.
             by_length = {}
@@ -151,6 +152,10 @@ def _sample_batch(harness, task, examples, states, prompts, roots, config):
             next_active = []
             for idx in active:
                 node = nodes[idx]
+                if node.log_probs is None:
+                    stats[idx]["budget_exhausted"] = True
+                    finished[idx] = True
+                    continue
                 if idx not in evaluated:
                     stats[idx]["cache_hits"] += 1
                 weights = node.log_probs + node.log_theta
@@ -191,7 +196,7 @@ def _sample_batch(harness, task, examples, states, prompts, roots, config):
 
 
 @torch.no_grad()
-def sample_cars(harness, task, examples, verifier=None, config=None):
+def sample_cars(harness, task, examples, verifier=None, config=None, *, trie_cache=None):
     """Return one bounded CARS result per example; inspect ``stats.accepted``.
 
     Exact acceptance uses ``task.reward_state`` or ``task.reward`` >=
@@ -200,6 +205,8 @@ def sample_cars(harness, task, examples, verifier=None, config=None):
     for sound prefix pruning, and ``cars_context_key(example, harness)`` to
     share a trie between examples with identical constraints. Otherwise tries
     are isolated. A learned verifier is unnecessary and is never consulted.
+    ``max_nfe`` caps new model rows per example. ``trie_cache`` can persist
+    across calls with the same proposal, temperature and constraint context.
     """
     del verifier
     config = {"temperature": 1.0, "reward_threshold": 1.0,
@@ -213,10 +220,14 @@ def sample_cars(harness, task, examples, verifier=None, config=None):
         raise ValueError("CARS reward_threshold must be finite and positive")
     if config["max_steps_multiplier"] <= 0 or (config.get("max_steps") is not None and int(config["max_steps"]) <= 0):
         raise ValueError("CARS step budgets must be positive")
+    if config.get("max_nfe") is not None:
+        config["max_nfe"] = int(config["max_nfe"])
+        if config["max_nfe"] < 0:
+            raise ValueError("CARS NFE budgets must be nonnegative")
     batch_size = int(config.get("batch_size", 64))
     if batch_size <= 0:
         raise ValueError("CARS batch_size must be positive")
-    roots = {}
+    roots = {} if trie_cache is None else trie_cache
     outputs = []
     starts = range(0, len(examples), batch_size)
     progress = tqdm(starts, desc=str(config.get("progress_desc", "CARS inference"))) if config.get("progress") else starts
