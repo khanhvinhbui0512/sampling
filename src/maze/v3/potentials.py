@@ -234,7 +234,8 @@ class PotentialSpec:
         return Noisy(board, exact, self.sigma, self.q)
 
 
-LEARNED_SIZES = (10_000, 100_000, 1_000_000)
+# Amended 2026-12-15 (pre-data): 1M dropped for compute (it dominated preparation, ~36 GPU-h projected).
+LEARNED_SIZES = (10_000, 100_000)
 PILOT_LEARNED_SIZES = (16, 32, 64)
 EXACT = PotentialSpec("exact")
 CONST = PotentialSpec("const")
