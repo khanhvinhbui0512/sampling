@@ -31,7 +31,7 @@ STAGES = ("assets", "pilot", "b1", "rollout", "features", "train", "guided64",
           "guided128", "score_final", "calibrate", "report", "oracle")
 REPORT_INPUTS = tuple(os.environ.get("MATH_REPORT_INPUTS", "b1 score_final guided64 guided128 calibrate").split())
 KNOBS = ("MATH_SCALES", "MATH_HELDOUT", "MATH_B1_DRAWS", "MATH_GUIDED_DRAWS", "MATH_CAL_DRAWS",
-         "MATH_ROLLOUT_PROBLEMS", "MATH_REPORT_INPUTS", "MATH_MAIN_GUIDED")
+         "MATH_ROLLOUT_PROBLEMS", "MATH_REPORT_INPUTS", "MATH_MAIN_GUIDED", "MATH_ROLLOUT_DRAWS")
 GUIDED_CAPS = {"guided64": "64", "guided128": "128"}
 TIMEOUT = 6 * 3600
 # Pilot math-m2-01: Base Pass@1 = 0 at 32 NFE, so 32-NFE labels carry no positives. Labels, calibration and
@@ -147,7 +147,7 @@ def gpu_stage(mode, stage_id, shard, shards, extra_args):
                        "--rollouts", out.parent / "rollout", "--out", out,
                        "--shards", shards, "--shard", shard, "--batch-size", 4, *extra_args)
         else:
-            draws = {"rollout": 2, "guided": GUIDED_DRAWS, "calibrate": CAL_DRAWS, "oracle": 1}.get(mode, B1_DRAWS)
+            draws = {"rollout": int(os.environ.get("MATH_ROLLOUT_DRAWS", "2")), "guided": GUIDED_DRAWS, "calibrate": CAL_DRAWS, "oracle": 1}.get(mode, B1_DRAWS)
             env = {"MATH_ROLLOUT_NFE": ROLLOUT_NFE}
             if mode == "baseline":
                 env["MATH_ARMS"] = "base,tlc"
