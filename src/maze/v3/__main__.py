@@ -111,7 +111,7 @@ def arm_metadata(tuning):
 
 
 def generate_entries(out, split, count, stage):
-    (out / "boards").mkdir(exist_ok=True)
+    (out / "boards").mkdir(parents=True, exist_ok=True)
     entries = []
     for side in SIDES:
         with stage("generate_boards", side=side, split=split):
@@ -185,7 +185,7 @@ def tune(prepared, pilot, device):
     manifest = prepared_manifest(prepared, pilot)
     stage = timing(prepared / "tuning-timing.jsonl")
     directory = prepared / "tuning-units"
-    directory.mkdir(exist_ok=True)
+    directory.mkdir(parents=True, exist_ok=True)
     with artifact_lock(prepared / ".tune.lock"):
         if (prepared / "tuning.json").is_file():
             frozen_tuning(prepared, manifest)
@@ -316,7 +316,7 @@ def evaluate(prepared, out, pilot, shard, shard_count, device, *, fidelity_pass=
         raise ValueError("Complete the evaluation array before running fidelity.")
     manifest = evaluation_manifest(prepared, out, pilot)
     units = out / ("fidelity" if fidelity_pass else "units")
-    units.mkdir(exist_ok=True)
+    units.mkdir(parents=True, exist_ok=True)
     prefix = "fidelity-timing" if fidelity_pass else "timing"
     stage = timing(out / f"{prefix}-{shard:04d}-of-{shard_count:04d}.jsonl")
     boards = list(enumerate(manifest["boards"]))
