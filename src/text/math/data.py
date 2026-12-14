@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 
 from ..experiment import atomic_text
-from .grading import last_boxed
+from .grading import MATH_VERIFY_VERSION, last_boxed
 
 BASE = "GSAI-ML/LLaDA-8B-Base"
 TRAIN = "EleutherAI/hendrycks_math"
@@ -60,6 +60,13 @@ def stratified(rows, size, seed):
     result = [row for key in sorted(groups) for row in groups[key][:allocations[key]]]
     rng.shuffle(result)
     return result
+
+
+def eval_cohorts(rows, seed):
+    evaluation = stratified(rows, 200, seed)
+    eval_ids = {row["id"] for row in evaluation}
+    return dict(eval200=evaluation, oracle50=stratified(evaluation, 50, seed + 1),
+                pilot10=stratified([row for row in rows if row["id"] not in eval_ids], 10, seed + 2))
 
 
 def viewer_rows(repo, config, split):
@@ -118,8 +125,8 @@ def prepare(cache, out):
     manifest = out / "assets.json"
     if manifest.exists():
         frozen = json.loads(manifest.read_text())
-        if frozen.get("base_model") != BASE:
-            raise ValueError(f"The Base-only asset manifest needs a fresh B0 directory: {out}")
+        if frozen.get("base_model") != BASE or not frozen.get("pilot_disjoint"):
+            raise ValueError(f"The M1 asset manifest needs a fresh B0 directory: {out}")
         if all(digest(out / name) == sha for name, sha in frozen["files"].items()):
             from ..assets import verify_weights
             verify_weights(Path(frozen["base_checkpoint"]))
@@ -141,15 +148,12 @@ def prepare(cache, out):
     if (len({row["id"] for row in train_rows}) != 7500
             or len({row["id"] for row in eval_rows}) != 500):
         raise ValueError("Source IDs are duplicated.")
-    eval_subset = stratified(eval_rows, 200, SEED)
-    sets = {
-        "train.jsonl": train_rows, "math500.jsonl": eval_rows, "eval200.jsonl": eval_subset,
-        "oracle50.jsonl": stratified(eval_subset, 50, SEED + 1),
-        "pilot10.jsonl": stratified(eval_subset, 10, SEED + 2),
-    }
+    sets = {f"{name}.jsonl": rows for name, rows in
+            dict(train=train_rows, math500=eval_rows, **eval_cohorts(eval_rows, SEED)).items()}
     for name, rows in sets.items():
         write_rows(out / name, rows)
     frozen = dict(base_model=BASE, base_checkpoint=str(base), seed=SEED, train=train_meta, evaluation=eval_meta,
+                  pilot_disjoint=True, math_verify_version=MATH_VERIFY_VERSION,
                   missing_train_answers=sum(not row["reference_available"] for row in train_rows),
                   files={name: digest(out / name) for name in sets})
     atomic_text(manifest, json.dumps(frozen, indent=2) + "\n")

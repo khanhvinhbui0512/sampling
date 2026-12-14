@@ -1,6 +1,6 @@
 {
-  "paper_base_accuracy": null,
-  "paper_base_protocol": null,
-  "reference_accuracies": {"instruct": null},
+  "paper_base_accuracy": 0.314,
+  "paper_base_protocol": "LLaDA paper Tab.1: 4-shot lm-eval minerva_math, L=steps=1024, pure-diffusion LC",
+  "N_AMORT": 5000,
   "compute_caps": [64, 128, 256, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 12288, 16384, 24576, 32768]
 }

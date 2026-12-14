@@ -8,9 +8,9 @@
 #SBATCH --output=/home/%u/data/logs/%x-%j.out
 
 set -euo pipefail
-cd "$SLURM_SUBMIT_DIR"
-source src/text/math/common.sh
+source "${MATH_CODE_ROOT:?Set MATH_CODE_ROOT to the pinned MATH checkout}/src/text/math/common.sh"
 offline
+export MPLCONFIGDIR="${TMPDIR:-/tmp}/math-matplotlib-$SLURM_JOB_ID"
 config=$(realpath "${MATH_REPORT_CONFIG:-src/text/math/report_config.json}")
 runs=()
 for path in "$@"; do

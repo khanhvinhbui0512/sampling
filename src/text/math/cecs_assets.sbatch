@@ -8,8 +8,7 @@
 #SBATCH --output=/home/%u/data/logs/%x-%j.out
 
 set -euo pipefail
-cd "$SLURM_SUBMIT_DIR"
-source src/text/math/common.sh
+source "${MATH_CODE_ROOT:?Set MATH_CODE_ROOT to the pinned MATH checkout}/src/text/math/common.sh"
 
 export HF_HUB_OFFLINE=0 TRANSFORMERS_OFFLINE=0 HF_DATASETS_OFFLINE=0
 proxy_url="${CECS_PROXY_URL:-${https_proxy:-${HTTPS_PROXY:-}}}"

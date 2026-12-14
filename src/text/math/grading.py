@@ -2,6 +2,7 @@
 
 from fractions import Fraction
 from functools import lru_cache
+from importlib.metadata import version
 import re
 
 try:
@@ -11,9 +12,20 @@ except ImportError:
 
 
 GRADER = "math_verify+hendrycks" if parse is not None else "hendrycks"
-_BOX = re.compile(r"\\boxed\s*\{")
+MATH_VERIFY_VERSION = version("math-verify") if parse is not None else None
+_STOP = re.compile(r"Problem:|<\|eot_id\|>|<\|endoftext\|>")
+_BOX = re.compile(r"\\(?:boxed|fbox)\s*\{")
 _NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
 _ATOM = r"(\{[^{}]+\}|[A-Za-z0-9])"
+
+
+def answer_text(text):
+    return _STOP.split(text, maxsplit=1)[0]
+
+
+def answer_fields(text):
+    body = answer_text(text)
+    return dict(answer=last_boxed(body), stopped=body != text)
 
 
 def escaped(text, index):
@@ -53,7 +65,9 @@ def normalize(value):
              .replace(r"\tfrac", r"\frac").replace(r"\dfrac", r"\frac")
              .replace(r"\!", "").replace(r"\,", "").replace(r"\;", "")
              .replace(r"\:", "").replace(r"\ ", "").replace(r"\\", "\\"))
-    value = re.sub(r"\\text\s*\{\s*\\?\s*(?:units?|degrees?|(?:mm|cm|km|m|kg|g|ft|in|mi|s)(?:\^?\{?[23]\}?)?)\s*\}\s*$",
+    value = re.sub(r"^(?:\\text\s*\{\s*\(\s*([A-Z])\s*\)\s*\}|\(\s*([A-Z])\s*\))$",
+                   lambda match: match[1] or match[2], value)
+    value = re.sub(r"\\text\s*\{\s*\\?\s*(?:units?|degrees?|(?:mm|cm|km|m|kg|g|ft|in|mi|s)(?:\^?\{?[23]\}?)?)\s*\}(?:\s*\^\s*(?:[23]|\{[23]\}))?\s*$",
                    "", value, flags=re.IGNORECASE)
     value = re.sub(r"(?:\^\{\\circ\}|\^\\circ|°)$", "", value.strip())
     value = value.replace(r"\$", "").replace(r"\%", "%")
@@ -69,6 +83,9 @@ def normalize(value):
 
 def rational(value):
     try:
+        if value.endswith("%"):
+            number = rational(value[:-1])
+            return number / 100 if number is not None else None
         if re.fullmatch(_NUMBER, value):
             return Fraction(value)
         match = re.fullmatch(r"(" + _NUMBER + r")/(" + _NUMBER + r")", value)
@@ -109,10 +126,11 @@ def equivalent(reference, answer):
 
 
 def correct(text, reference):
-    return equivalent(reference, last_boxed(text))
+    return equivalent(reference, answer_fields(text)["answer"])
 
 
 def reasoning_key(text):
+    text = answer_text(text)
     span = boxed_span(text)
     body = text[:span[0]] if span else text
     return " ".join(body.casefold().split())

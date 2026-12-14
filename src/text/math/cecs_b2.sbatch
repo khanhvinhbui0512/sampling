@@ -4,19 +4,20 @@
 #SBATCH --qos=student
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=4
-#SBATCH --mem=32G
+#SBATCH --mem=24G
 #SBATCH --array=0-19%1
 #SBATCH --time=24:00:00
 #SBATCH --output=/home/%u/data/logs/%x-%A_%a.out
 
 set -euo pipefail
-cd "$SLURM_SUBMIT_DIR"
-source src/text/math/common.sh
+source "${MATH_CODE_ROOT:?Set MATH_CODE_ROOT to the pinned MATH checkout}/src/text/math/common.sh"
 offline
-case "${1:?Choose rollout, features, train or guided}" in
+mode=${1:?Choose rollout, features, train, guided or score_final}
+shift
+case "$mode" in
     rollout)
         sampling_setup
-        draws=${MATH_ROLLOUT_DRAWS:-4}
+        draws=${MATH_ROLLOUT_DRAWS:-2}
         sample_stage "B2 Base training rollouts" rollout --budget "${MATH_ROLLOUT_NFE:-32}" \
             --train-problems "${MATH_TRAIN_PROBLEMS:-4096}"
         ;;
@@ -26,7 +27,7 @@ case "${1:?Choose rollout, features, train or guided}" in
         timing_dir "$out/shard-$shard"
         stage "B2 frozen LLaDA fp16 features" in_repo "$py" -u -m src.text.math.features \
             --assets "$assets" --rollouts "$rollouts" --out "$out" --shards "$shards" --shard "$shard" \
-            --batch-size "${MATH_FEATURE_BATCH:-4}"
+            --batch-size "${MATH_FEATURE_BATCH:-4}" "$@"
         ;;
     train)
         if [[ ${SLURM_ARRAY_TASK_COUNT:-1} != 1 ]]; then
@@ -35,16 +36,25 @@ case "${1:?Choose rollout, features, train or guided}" in
         fi
         features=$(realpath "${MATH_FEATURES:?Set MATH_FEATURES to the feature cache directory}")
         timing_dir "$out"
-        stage "B2 train and assess 2k, 8k and 32k heads" in_repo "$py" -u -m src.text.math.verifier \
+        stage "B2 train and assess value heads" in_repo "$py" -u -m src.text.math.verifier \
             --features "$features" --out "$out" --epochs "${MATH_VALUE_EPOCHS:-10}" \
-            --device "${MATH_VALUE_DEVICE:-cpu}"
+            --device "${MATH_VALUE_DEVICE:-cpu}" "$@"
         ;;
     guided)
-        sampling_setup
+        sampling_setup 2
         require_timing
-        value=$(realpath "${MATH_VALUE:?Set MATH_VALUE to one trained value.pt}")
-        sample_stage "B2 BoN, VGB and VGB-Momentum" guided --value "$value" --timing "$timing" \
-            --budget "${MATH_BUDGET:-$length}" --bon-n "${MATH_BON_N:-4}"
+        extra=()
+        if [[ -n ${MATH_VALUE:-} ]]; then
+            extra+=(--value "$(realpath "$MATH_VALUE")")
+        fi
+        sample_stage "B2 VGB, VGB-Momentum and constant-value control" guided "${extra[@]}" --timing "$timing" \
+            --budget "${MATH_BUDGET:-$length}"
         ;;
-    *) echo "Choose rollout, features, train or guided." >&2; exit 2 ;;
+    score_final)
+        sampling_setup
+        baseline=$(realpath "${MATH_BASELINE:?Set MATH_BASELINE to the completed B1 run directory}")
+        value=$(realpath "${MATH_VALUE:?Set MATH_VALUE to one trained value.pt}")
+        sample_stage "Score B1 final states" score_final --value "$value" --baseline "$baseline"
+        ;;
+    *) echo "Choose rollout, features, train, guided or score_final." >&2; exit 2 ;;
 esac

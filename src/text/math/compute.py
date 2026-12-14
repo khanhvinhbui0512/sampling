@@ -26,13 +26,14 @@ class RewardCost:
         self.wall_seconds = 0.0
         self.call_log = []
 
-    def record(self, states, extra, reused, seconds):
+    def record(self, scores, extra, reused, seconds, move, children):
         self.calls += 1
-        self.states += states
+        self.states += len(scores)
         self.extra_rows += extra
         self.reused_rows += reused
         self.wall_seconds += seconds
-        self.call_log.append([states, extra, reused, round(seconds, 6)])
+        self.call_log.append(dict(states=len(scores), extra=extra, reused=reused, seconds=round(seconds, 6),
+                                  scores=scores, move=move, children=children))
 
     def report(self, reference):
         shared_seconds = self.shared_rows * reference["shared_seconds_per_row"]

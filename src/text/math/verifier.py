@@ -15,6 +15,7 @@ from .compute import clock
 from .data import SEED, digest, write_rows
 from .features import cached_features, problem_split, save_tensor
 from .run import code_digest, read_json, write_json
+from .grading import answer_text
 
 
 class ValueHead(nn.Sequential):
@@ -56,7 +57,7 @@ class MathValue:
         if cached:
             pooled[list(cached)] = shared
         scores = self.predict(pooled)
-        harness.reward_cost.record(len(states), len(missing), len(cached), clock(harness.device) - start)
+        harness.record_values(states, scores, len(missing), len(cached), clock(harness.device) - start)
         return scores
 
 
@@ -92,7 +93,7 @@ def load_prm(spec, device):
                 state = state[:state.index(eos)]
             text = "".join(" [MASK] " if masked else harness.decode_state(list(tokens))
                            for masked, tokens in groupby(state, key=lambda token: token == harness.mask_id))
-            value = float(model(example["problem"], text))
+            value = float(model(example["problem"], answer_text(text)))
             if not 0 <= value <= 1:
                 raise ValueError("PRM probabilities must lie in [0, 1].")
             values.append(value)
@@ -108,7 +109,8 @@ def value_metadata(path, checkpoint, length):
         raise ValueError("The value head differs from the checkpoint or generation horizon.")
     return {key: protocol[key] for key in ("checkpoint", "length", "train_states", "width", "hidden_size",
                                             "weights_sha256", "training_cost", "feature_gpu", "rollout_gpu",
-                                            "assets_sha256", "grader")}
+                                            "assets_sha256", "grader", "math_verify_version", "rollout_nfe",
+                                            "code_sha256")}
 
 
 def load_value(path, metadata, device):
@@ -180,6 +182,8 @@ def train(args):
 
     protocol, data = feature_data(args.features)
     rollout = protocol["rollout_protocol"]
+    if protocol["code_sha256"] != code_digest():
+        raise ValueError("Training requires features from the pinned MATH code.")
     device = torch.device(args.device)
     args.out.mkdir(parents=True, exist_ok=True)
     scales = args.scales or protocol["scales"]
@@ -193,6 +197,7 @@ def train(args):
         weights, report_path = out / "value.pt", out / "training.json"
         spec = dict(checkpoint=rollout["checkpoint"], length=rollout["length"], train_states=scale,
                     assets_sha256=rollout["asset_sha256"], grader=rollout["grader"],
+                    math_verify_version=rollout["math_verify_version"], rollout_nfe=rollout["budget"],
                     width=args.width, hidden_size=protocol["hidden_size"], feature_gpu=protocol["gpu"],
                     rollout_gpu=protocol["rollout_gpu"], features=str(args.features.resolve()), feature_protocol=protocol,
                     seed=args.seed, device=str(device), epochs=args.epochs, batch_size=args.batch_size,

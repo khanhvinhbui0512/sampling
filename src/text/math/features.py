@@ -16,7 +16,7 @@ from .decoder import RATIOS
 from .prompt import encode
 from .run import asset_cases, code_digest, completed_shards, freeze, load_assets, prompt_digest, read_json
 
-SCALES = (2000, 8000, 32000)
+SCALES = (2000, 8000, 16000)
 HELDOUT_STATES = 2048
 
 
@@ -41,6 +41,7 @@ def select_states(rows, seed, scales, heldout_states):
             for index in ratio_order[:limit - count]:
                 result[row["id"]].append(dict(split=split, rank=count, draw=row["draw"], id=row["id"],
                                               mask_ratio=RATIOS[index], state=row["states"][index],
+                                              answer=row["answer"], stopped=row["stopped"],
                                               correct=row["correct"], rollout_seconds=row["rollout_seconds"],
                                               rollout_nfe=row["model_nfe"], prompt_sha=row["prompt_ids_sha256"]))
                 count += 1
@@ -108,7 +109,8 @@ def extract(args):
     assets_sha = digest(args.assets / "assets.json")
     for rollout_protocol, rows in completed_shards(args.rollouts):
         if (rollout_protocol["mode"] != "rollout" or rollout_protocol["checkpoint"] != str(checkpoint)
-                or rollout_protocol["asset_sha256"] != assets_sha):
+                or rollout_protocol["asset_sha256"] != assets_sha
+                or rollout_protocol["code_sha256"] != code_digest()):
             raise ValueError("Feature extraction requires the matching completed Base rollout.")
         rollout_rows.extend(rows)
     rollout_gpu, = {row["gpu"] for row in rollout_rows}
@@ -178,8 +180,7 @@ def extract(args):
             if vectors.shape != (len(chunk), hidden_size) or not torch.isfinite(vectors).all():
                 raise ValueError(f"Unexpected pooled features for {key}.")
             pooled.append(vectors)
-            rows.extend(dict({k: v for k, v in row.items() if k != "state"}, feature_seconds=seconds)
-                        for row in chunk)
+            rows.extend(dict(row, feature_seconds=seconds) for row in chunk)
         save_tensor(dest, dict(rows=rows, features=torch.cat(pooled)))
         print(f"{key} {len(rows)} features", flush=True)
 
