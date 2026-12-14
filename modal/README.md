@@ -252,3 +252,84 @@ Paper references: [ReMDM](https://arxiv.org/abs/2503.00307),
 
 References: [Modal Volumes](https://modal.com/docs/guide/volumes),
 [Hugging Face downloads](https://huggingface.co/docs/huggingface_hub/guides/download).
+
+## MATH on Modal
+
+From the repository root with an authenticated Modal CLI, launch the full
+MATH pipeline with 20 shards per GPU array. The one-shard pilot runs the
+CECS tests and sanity gate before the arrays start.
+
+```bash
+run=math-m2-01
+modal run --detach modal/math_app.py::pipeline --run "$run" --shards 20
+```
+
+The app bakes `src`, `jobs`, and `SOURCE_COMMIT` into a single image from
+`git archive 83a35bdbec00f2e7d720dda30389293586ad4a93`. It creates the
+`nam-math` Volume v2 for the Hugging Face cache and `/vol/outputs/<run>`.
+`pipeline.json` records the source commit, GPU, shard count and stage paths.
+The detached run coordinates stages in Modal, so it can continue after the
+terminal disconnects. [Modal run CLI](https://modal.com/docs/cli/latest/run)
+
+To run or resume one stage, keep the run name, shard count and GPU from the
+original launch. Start with `assets` and `pilot` when running stages on a
+fresh run. The available stages are `assets`, `pilot`, `b1`, `rollout`,
+`features`, `train`, `guided64`, `guided128`, `score_final`, `calibrate`,
+`report` and the optional `oracle`. Select the GPU with `MODAL_GPU` before
+launching a fresh run. The default is `H100`.
+
+```bash
+modal run --detach modal/math_app.py::pipeline --run "$run" --shards 20 --stage guided64
+```
+
+After the report completes, set `math_b` to your local `research/math_b`
+directory and download the manifest, summary and figure.
+
+```bash
+math_b=../research/math_b
+dest="$math_b/modal_$run"
+mkdir -p "$dest"
+modal volume get nam-math "/outputs/$run/pipeline.json" "$dest/pipeline.json"
+modal volume get nam-math "/outputs/$run/report/summary.json" "$dest/summary.json"
+modal volume get nam-math "/outputs/$run/report/compute_efficiency.png" "$dest/compute_efficiency.png"
+```
+
+## Maze v3
+
+From the repository root, select the `reinforcement` profile and launch the
+full chain or the pilot with a separate run name.
+
+```bash
+export MODAL_PROFILE=reinforcement
+modal run modal/maze_app.py::pipeline --run full-r6
+modal run modal/maze_app.py::pipeline --run pilot-r6 --stage pilot
+```
+
+Keep the local command running while it advances the stages. To run or resume
+one stage after its prerequisites finish, reuse the same `--run` and select
+`prepare`, `tune`, `tune-merge`, `evaluate`, `fidelity`, `prereg`, or `analysis`.
+
+```bash
+MODAL_MAX_CONTAINERS=32 MODAL_GPU=L4 \
+  modal run modal/maze_app.py::pipeline --run full-r6 --stage evaluate
+```
+
+The image uses `src/` from Git commit `2a08bf5` and records it in `SOURCE_COMMIT`.
+The arrays default to 64 concurrent containers on L4, with four subprocesses
+per task and the CECS shard counts of 96 for tuning and 1,024 each for evaluation
+and fidelity. Preparation uses L40S. The app creates the `nam-maze-v3` Volume v2
+and stores each run under `/outputs/maze_v3/<run>`.
+
+After the full chain completes, download the three outputs from the same profile.
+Tuning is also available in the prepared directory recorded in
+`prepared-path.json` as soon as `tune-merge` finishes.
+
+```bash
+run=full-r6
+remote="/outputs/maze_v3/$run"
+local_dir="./modal-results/$run"
+mkdir -p "$local_dir"
+modal volume get nam-maze-v3 "$remote/prereg-results.json" "$local_dir/prereg-results.json"
+modal volume get nam-maze-v3 "$remote/tuning.json" "$local_dir/tuning.json"
+modal volume get nam-maze-v3 "$remote/analysis/" "$local_dir/analysis"
+```
