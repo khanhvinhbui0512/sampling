@@ -89,6 +89,41 @@ def run_prepare(root: str):
         volume.commit()
 
 
+def run_prepare_manifest(root: str):
+    """Write the prepared manifest and tuning boards without training any checkpoint."""
+    volume.reload()
+    check_run_mode(root, "full")
+    import src.maze.v3.__main__ as cli
+
+    original = cli.prepare_checkpoints
+    cli.prepare_checkpoints = lambda *args, **kwargs: None
+    try:
+        out = cli.prepare(Path(root), False, 1200, "cuda")
+    finally:
+        cli.prepare_checkpoints = original
+        volume.commit()
+    return str(out)
+
+
+def run_prepare_checkpoint(root: str, seed: int):
+    """Train one checkpoint exactly as prepare_checkpoints does (each seed is self-seeded, so order is irrelevant)."""
+    volume.reload()
+    import src.maze.v3.__main__ as cli
+    from src.maze.v3.potentials import FULL_POTENTIALS
+
+    out = prepared_dir(root)
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    sizes = sorted({spec.samples for spec in FULL_POTENTIALS if spec.samples})
+    stage = cli.timing(out / f"preparation-timing-{seed}.jsonl")
+    try:
+        cli.prepare_checkpoints(out, checkpoints=[seed], board_seed=manifest["board_seed"], steps=manifest["train_steps"],
+                                sizes=sizes, device="cuda", stage=stage, pilot=False,
+                                fitted_value_iteration=manifest["fitted_value_iteration"])
+    finally:
+        volume.commit()
+    return seed
+
+
 def run_pilot(root: str):
     volume.reload()
     check_run_mode(root, "pilot")
@@ -180,6 +215,10 @@ def pipeline(run: str = "full-r6", stage: str = "all"):
         resources = dict(volumes={VOLUME_PATH: volume}, timeout=6 * 3600, retries=1)
         gpu_resources = dict(**resources, cpu=8, memory=16 * 1024)
         prepare = app.function(gpu="L40S", **gpu_resources)(run_prepare)
+        big = dict(**resources, cpu=8, memory=32 * 1024)
+        prepare_manifest = app.function(gpu="L4", **big)(run_prepare_manifest)
+        prepare_checkpoint = app.function(gpu=os.environ.get("MODAL_PREPARE_GPU", "H100"),
+                                          **{**big, "timeout": 24 * 3600})(run_prepare_checkpoint)
         pilot = app.function(gpu=gpu, **gpu_resources)(run_pilot)
         array_task = app.function(gpu=gpu, max_containers=max_containers, **gpu_resources)(run_array_task)
         cpu_stage = app.function(cpu=2, memory=32 * 1024, **resources)(run_cpu_stage)
@@ -188,6 +227,12 @@ def pipeline(run: str = "full-r6", stage: str = "all"):
             for step in stages:
                 print(f"Starting {step} for {run}", flush=True)
                 if step == "prepare":
+                    # Parallel per-checkpoint training (pilot r6 projected 36.5 GPU-h serial), then the stock prepare
+                    # call, which finds every checkpoint present and only writes prepared-path.json.
+                    print(f"prepared manifest: {prepare_manifest.remote(root)}", flush=True)
+                    from_seeds = json.loads(os.environ.get("MAZE_SEEDS", "[461, 462, 463]"))
+                    for seed in prepare_checkpoint.map([root] * len(from_seeds), from_seeds):
+                        print(f"checkpoint {seed} prepared", flush=True)
                     prepare.remote(root)
                 elif step == "pilot":
                     pilot.remote(root)
