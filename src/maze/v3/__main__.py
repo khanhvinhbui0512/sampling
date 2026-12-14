@@ -225,10 +225,17 @@ def evaluate(prepared, out, pilot, shard, shard_count, device):
         if not manifest_path.exists():
             write_json(manifest_path, manifest)
     stage = timing(out / f"timing-{shard:04d}-of-{shard_count:04d}.jsonl")
-    boards = manifest["boards"]
-    for checkpoint_idx, checkpoint in enumerate(manifest["checkpoints"]):
+    boards = list(enumerate(manifest["boards"]))
+    checkpoints = list(enumerate(manifest["checkpoints"]))
+    timing_unit = manifest.get("timing_unit") if pilot else None
+    if timing_unit:
+        checkpoints.sort(key=lambda item: item[1] != timing_unit["checkpoint"])
+    for checkpoint_idx, checkpoint in checkpoints:
         checkpoint_data = None
-        for i, entry in enumerate(boards):
+        entries = boards
+        if timing_unit and checkpoint == timing_unit["checkpoint"]:
+            entries = sorted(boards, key=lambda item: item[1]["board"] != timing_unit["board"])
+        for i, entry in entries:
             if (checkpoint_idx * len(boards) + i) % shard_count != shard:
                 continue
             board = entry["board"]

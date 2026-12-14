@@ -11,10 +11,11 @@ class BudgetExhausted(Exception):
 
 
 class Accounting:
-    def __init__(self, budgets):
+    def __init__(self, budgets, *, interrupted_failures=1):
         if not budgets or tuple(sorted(set(budgets))) != tuple(budgets) or budgets[0] <= 0:
             raise ValueError("Expected strictly increasing positive budgets.")
         self.budgets = tuple(budgets)
+        self.interrupted_failures = interrupted_failures
         self.counts = dict(model_nfe=0, value_calls=0, terminal_checks=0, lookahead_rows=0)
         self.pending = {weight: iter(self.budgets) for weight in WEIGHTS}
         self.next_budget = {weight: next(iterator) for weight, iterator in self.pending.items()}
@@ -28,10 +29,10 @@ class Accounting:
     def cost(counts, weight):
         return counts["model_nfe"] + weight * counts["value_calls"]
 
-    def freeze(self, weight, budget, *, interrupted=False):
+    def freeze(self, weight, budget, *, failures=0):
         self.snapshots[weight, budget] = (
             self.counts.copy(), self.routes.copy(), self.fidelity_routes.copy(), self.valid,
-            self.failed + interrupted,
+            self.failed + failures,
         )
         self.next_budget[weight] = next(self.pending[weight], None)
 
@@ -41,7 +42,7 @@ class Accounting:
         for weight in WEIGHTS:
             budget = self.next_budget[weight]
             while budget is not None and self.cost(updated, weight) > budget:
-                self.freeze(weight, budget, interrupted=True)
+                self.freeze(weight, budget, failures=self.interrupted_failures)
                 budget = self.next_budget[weight]
         if updated["model_nfe"] > self.budgets[-1]:
             raise BudgetExhausted
@@ -55,9 +56,9 @@ class Accounting:
             self.routes[tuple(state)] += 1
             self.fidelity_routes[tuple(state)] += 1
 
-    def record_population(self, particles, failed, resampled):
-        self.routes.update(particles)
-        self.valid += sum(particles.values())
+    def record_population(self, completed, failed, resampled):
+        self.routes.update(completed)
+        self.valid += sum(completed.values())
         self.failed += failed
         self.fidelity_routes.update(resampled)
 

@@ -1,4 +1,4 @@
-# Maze v3 revision 2
+# Maze v3 revision 3
 
 The experiment samples the masked model's fixed-ending left-to-right law
 conditioned on exact maze validity. A virtual root draws the ending length
@@ -11,14 +11,17 @@ The primary cost is model NFE in units of the board's token horizon H.
 The all-mask length row is computed once per board-checkpoint and billed once
 to each stream. Every stream uses the same state-keyed proposal-row cache,
 including CARS. Repeated rows and duplicate states in an SMC batch cost zero
-model NFE. All arms stop after 64 consecutive attempts with no new proposal
-rows. Each cutoff that interrupts an attempt counts one budget failure.
+model NFE. The cache-only stop applies at attempt boundaries once 64H
+decisions have accumulated without a new model row or a new distinct valid
+route. A decision is one plug-in or CARS draw iteration, one VGB transition
+step, or one active particle's SMC step. An attempt that adds a row or a
+distinct valid route resets the counter.
 Preparation, exact-oracle construction and ε diagnostics are timed separately.
-Adjusted curves add 0.1 or 1 times the number of potential evaluations.
-Lookahead contributes one `value_calls` unit per requested partial state and
-records internal model rows as `lookahead_rows` through a private verifier
-proposal. Terminal grades are free and counted. Exclusion applies on the final
-reveal.
+Adjusted curves add 0.1 or 1 times `value_calls`, which counts distinct partial
+states evaluated by the stream. Lookahead records internal model rows as
+`lookahead_rows` through a private verifier proposal. Terminal grades are free
+and `terminal_checks` counts distinct terminal states graded by the stream.
+Exclusion applies on the final reveal.
 
 VGB and VGB-Momentum use λ=0 on the prefix tree. The forward edge has mass
 p(t|z) times the child value and the reverse edge has mass equal to that
@@ -34,10 +37,14 @@ its nonzero estimated mass and compute TV against the estimated sibling law.
 The table reports how many parents contribute to ε_mis, which is undefined for
 parents whose entire true mass is removed.
 
-SMC coverage uses every distinct valid particle before the final resample.
-Throughput and duplicate share use the same pre-resample particle counts.
-Fidelity uses a systematic resample by the final log-weights. The resample is
-the identity at equal weights.
+SMC counts a valid output when a particle completes and a failure when a
+particle dies. Each finished population contributes those events to coverage,
+valid outputs per model NFE, duplicate share and failure share, including
+events before intermediate resampling. Fidelity uses a systematic resample
+by the final log-weights. The resample is the identity at equal weights.
+A cutoff that interrupts an SMC population counts N failures at that budget
+and discards that population's partial results. Other interrupted attempts
+count one budget failure.
 
 CARS learns from rejected mass at the length root and action nodes. At a
 terminal parent the first visit can reject the invalid mass before drawing a
@@ -57,23 +64,31 @@ boards within each side, keeping all checkpoints and draws for a board together.
 Adjacent panels show the mean observed-to-expected collision ratio and valid
 outputs per model NFE. Ratios require a positive expected collision count.
 Figures split the q = 0 and q > 0 potentials, using ε and ε_mis respectively.
+Scatter markers identify potential families, including for the reference arms.
 SMC points below N·H are masked in the figures and retained in the CSVs.
-The pilot's single 15×15 board provides timing and a functional check, with a
-degenerate board-bootstrap interval. The lookahead-8 pilot cell runs on that
-board at the first checkpoint only and uses the same unit for its comparison.
+Hollow markers flag points where more than 10% of the streams stopped below
+the budget for a reason other than budget exhaustion. The comparison uses
+each stream's final model NFE against the point's nominal budget in model rows,
+including in adjusted-cost figures. Per-point shares and flags are in the
+metric CSVs. `early-stops.csv` reports the pooled share and flag by arm and
+budget across the grid and counts each reused control stream once.
+The pilot evaluates its 15×15 board at the first checkpoint before the other
+board-checkpoint units. Lookahead-8 runs first within that unit, alongside its
+comparison cells. The board-bootstrap interval is degenerate for the single
+15×15 pilot board.
 
 ## Run on CECS
 
 Run these commands from the repository root with the project's CECS
 environment. The manifest records the Git revision and dirty flag when
 available, then falls back to `SOURCE_COMMIT` or `unknown`. Preparation keys
-hash the runtime modules and experiment config. Use revision 2 prepared and
+hash the runtime modules and experiment config. Use revision 3 prepared and
 result directories for this protocol.
 
 ```bash
 "$HOME/data/envs/mdmvgb/bin/python" -m unittest src.maze.v3.test_v3
 "$HOME/data/envs/mdmvgb/bin/python" -m unittest discover -s tests -p 'test_vgb_terminal.py'
-MAZE_V3_OUTPUT=outputs/cecs/maze_v3/pilot-r2 sbatch src/maze/v3/cecs_pilot.sbatch
+MAZE_V3_OUTPUT=outputs/cecs/maze_v3/pilot-r3 sbatch src/maze/v3/cecs_pilot.sbatch
 sbatch src/maze/v3/cecs_full.sbatch
 ```
 
@@ -92,8 +107,17 @@ Resubmit with the same `MAZE_V3_OUTPUT` path to resume it. The full array shares
 `outputs/cecs/maze_v3/eval-<prepared-directory-name>` by default. Resubmitting
 with the same prepared and output paths skips complete units. Each completed
 board-checkpoint has an atomic JSON file under `units/`. The analysis expects
-every unit in the manifest and writes potential diagnostics, gain and metric
-CSVs, and figures per board size, cost and flip group.
+every unit in the manifest and writes potential diagnostics, early-stop, gain
+and metric CSVs, and figures per board size, cost and flip group. The analysis
+job requests 32 GB of host memory.
+
+```bash
+sbatch src/maze/v3/cecs_analysis.sbatch \
+    --input /path/to/evaluation-output --output-dir /path/to/analysis
+```
+
+To run the analysis directly in an existing CECS allocation, use the same
+arguments.
 
 ```bash
 "$HOME/data/envs/mdmvgb/bin/python" -m src.maze.v3.analysis \

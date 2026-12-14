@@ -29,27 +29,30 @@ class Task:
         self.calls = calls
         self.predict = predict
         self.root = (MASK,) * board.horizon
-        self.initial_values = {}
+        self.decisions = 0
+        self.value_cache = {}
+        self.terminal_cache = {}
 
     def grade(self, state):
+        state = tuple(state)
         if MASK in state:
             raise ValueError("Terminal grading requires a fully revealed route.")
-        self.calls.charge("terminal_checks")
-        return self.board.maze.score(state)[1]
+        if state not in self.terminal_cache:
+            self.calls.charge("terminal_checks")
+            self.terminal_cache[state] = self.board.maze.score(state)[1]
+        return self.terminal_cache[state]
 
     def reward_state(self, example, state, harness):
         return float(self.grade(state))
 
     def values(self, states):
         values = [None] * len(states)
-        partials, terminals = {}, {}
+        partials = {}
         for idx, state in enumerate(states):
             if MASK not in state:
-                if state not in terminals:
-                    terminals[state] = float(self.grade(state))
-                values[idx] = terminals[state]
-            elif state in self.initial_values:
-                values[idx] = self.initial_values[state]
+                values[idx] = float(self.grade(state))
+            elif state in self.value_cache:
+                values[idx] = self.value_cache[state]
             else:
                 partials.setdefault(state, []).append(idx)
         if partials:
@@ -59,8 +62,7 @@ class Task:
             if len(predictions) != len(inputs) or any(not math.isfinite(v) or v < 0 for v in predictions):
                 raise ValueError("Expected one finite nonnegative potential per partial state.")
             for state, value in zip(inputs, predictions):
-                if state[0] == MASK:
-                    self.initial_values[state] = value
+                self.value_cache[state] = value
                 for idx in partials[state]:
                     values[idx] = value
         return values
@@ -95,6 +97,7 @@ def weighted_family(task, proposal, endings, state, *, guided=True, excluded=())
 def draw_plugin(task, proposal, endings, rng, *, guided=True, excluded=()):
     state = task.root
     while MASK in state:
+        task.decisions += 1
         children, _, weights = weighted_family(task, proposal, endings, state, guided=guided, excluded=excluded)
         if not any(weights):
             return None
@@ -119,16 +122,18 @@ def diagnostic_families(board, proposal, endings, exact, draws=32):
 
 
 def draw_smc(task, proposal, endings, rng, size, *, particle_rngs=None):
-    """Return the coverage population, its failures and the resampled fidelity population."""
+    """Return completion and death counts, plus the weighted fidelity population."""
     if particle_rngs is None:
         particle_rngs = [Random(rng.getrandbits(64)) for _ in range(size)]
     states = [task.root] * size
     values = [1.0] * size
     log_weights = torch.zeros(size, dtype=torch.float64)
+    completed, failed = Counter(), 0
     while True:
         active = [i for i, state in enumerate(states) if state is not None and MASK in state]
         if not active:
             break
+        task.decisions += len(active)
         groups = list(families(proposal, task.root, endings, [states[i] for i in active]))
         scores = iter(task.values([state for children, _ in groups for state in children]))
         for i, (children, probabilities) in zip(active, groups):
@@ -138,11 +143,15 @@ def draw_smc(task, proposal, endings, rng, size, *, particle_rngs=None):
             if total == 0:
                 states[i] = None
                 log_weights[i] = -math.inf
+                failed += 1
                 continue
             choice = categorical(weights, particle_rngs[i])
-            states[i] = children[choice]
+            child = children[choice]
+            states[i] = child
             log_weights[i] += math.log(total) - math.log(values[i])
             values[i] = child_values[choice]
+            if MASK not in child:
+                completed[child] += 1
         if not any(state is not None and MASK in state for state in states):
             break
         ess = float(log_weights.softmax(0).square().sum().reciprocal())
@@ -151,13 +160,12 @@ def draw_smc(task, proposal, endings, rng, size, *, particle_rngs=None):
             states = [states[i] for i in selected]
             values = [values[i] for i in selected]
             log_weights.zero_()
-    particles = Counter(state for state in states if state is not None)
-    resampled = particles
+    resampled = Counter(state for state in states if state is not None)
     # Systematic resampling at equal weights returns the original population.
-    if particles and not torch.allclose(log_weights, log_weights[0].expand_as(log_weights), rtol=0, atol=1e-12):
+    if resampled and not torch.allclose(log_weights, log_weights[0].expand_as(log_weights), rtol=0, atol=1e-12):
         selected = resampling_indices(log_weights, "systematic").tolist()
         resampled = Counter(states[i] for i in selected)
-    return particles, states.count(None), resampled
+    return completed, failed, resampled
 
 
 class VGBChain:
@@ -178,6 +186,7 @@ class VGBChain:
         self.stuck = False
 
     def step(self):
+        self.task.decisions += 1
         state, current = self.path[-1]
         fwd, bwd = [], []
         if MASK in state:
@@ -229,6 +238,7 @@ class CarsStream:
         path = []
         state, node = self.task.root, self.root
         for _ in range(max_steps):
+            self.task.decisions += 1
             if node.log_probs is None:
                 (children, probabilities), = families(self.proposal, self.task.root, self.endings, [state])
                 terminal = MASK not in children[0]
@@ -280,14 +290,14 @@ def run_stream(model, board, spec, arm, seed, budgets, endings, exact, learned,
                fidelity=None, *, vgb_steps=8):
     torch.manual_seed(seed)
     rng = Random(seed)
-    calls = Accounting(budgets)
+    population = int(arm[3:]) if arm in {"smc4", "smc16"} else 0
+    calls = Accounting(budgets, interrupted_failures=population or 1)
     proposal = Proposal(model, board, calls)
     predict = None if arm in CONTROL_ARMS else spec.bind(board, proposal, endings, exact, learned)
     task = Task(board, calls, predict)
     # The all-mask model row is shared by preparation and all streams, and
     # billed once per stream to represent a standalone sampler's startup cost.
     calls.charge("model_nfe")
-    population = int(arm[3:]) if arm in {"smc4", "smc16"} else 0
     started, stop = perf_counter(), "budget"
     try:
         cars = CarsStream(task, proposal, endings, arm == "cars_pruning") if arm.startswith("cars_") else None
@@ -297,9 +307,11 @@ def run_stream(model, board, spec, arm, seed, budgets, endings, exact, learned,
             if not any(root_weights):
                 calls.failed += population or 1
                 stop = "zero_mass"
-        cache_only = 0
+        idle = 0
         while stop == "budget":
-            before = calls.counts["model_nfe"]
+            rows_before = calls.counts["model_nfe"]
+            routes_before = len(calls.routes)
+            decisions_before = task.decisions
             if chain is not None:
                 for _ in range(vgb_steps * board.horizon):
                     route = chain.step()
@@ -323,10 +335,13 @@ def run_stream(model, board, spec, arm, seed, budgets, endings, exact, learned,
                 calls.record(route)
             else:
                 raise ValueError(f"Unknown arm {arm}.")
-            cache_only = cache_only + 1 if calls.counts["model_nfe"] == before else 0
-            if cache_only >= CACHE_ONLY_LIMIT:
+            if calls.counts["model_nfe"] > rows_before or len(calls.routes) > routes_before:
+                idle = 0
+            else:
+                idle += task.decisions - decisions_before
+            if idle >= CACHE_ONLY_LIMIT * board.horizon:
                 stop = "cache_only_limit"
     except BudgetExhausted:
-        calls.record(None)
+        pass  # Accounting already froze the affected points with their interruption failures.
     return dict(curve=calls.curves(board, fidelity), counts=calls.counts,
                 wall_seconds=perf_counter() - started, stop=stop)

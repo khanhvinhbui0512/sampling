@@ -1,9 +1,9 @@
-"""Plot coverage gains, fidelity and throughput for the complete revision-2 grid."""
+"""Plot coverage gains, fidelity and throughput for the complete revision-3 grid."""
 
 import argparse
 import csv
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +12,7 @@ from . import PROTOCOL, unit_potentials
 
 
 PLUGIN = "plugin"
+EARLY_STOP_THRESHOLD = 0.10
 METRICS = ("distinct", "coverage", "duplicate_share", "failure_share",
            "model_nfe", "value_calls", "lookahead_rows", "terminal_checks", "spent", "valid", "failed",
            "valid_per_nfe", "fidelity_n", "collision_pairs", "collision_expected", "collision_ratio", "collision_p",
@@ -71,6 +72,28 @@ def potential_table(manifest, rows):
             for (side, potential), values in sorted(errors.items())]
 
 
+def stopped_below_budget(row, budget_h):
+    return row["stop"] != "budget" and row["counts"]["model_nfe"] < budget_h * row["horizon"]
+
+
+def early_stop_table(manifest, rows):
+    streams, early_stops = Counter(), Counter()
+    for (_, arm, _, _, _), row in rows.items():
+        if row["reused_control"]:
+            continue
+        for budget in manifest["budget_multipliers"]:
+            key = (arm, budget)
+            streams[key] += 1
+            early_stops[key] += stopped_below_budget(row, budget)
+    output = []
+    for (arm, budget), count in sorted(streams.items()):
+        stopped = early_stops[arm, budget]
+        share = stopped / count
+        output.append(dict(arm=arm, budget_h=budget, streams=count, early_stops=stopped,
+                           early_stop_share=share, early_stop_flag=share > EARLY_STOP_THRESHOLD))
+    return output
+
+
 def summarize(manifest, rows, weight, replicates, seed):
     budgets = manifest["budget_multipliers"]
     expected = {(cost, budget) for cost in manifest["verifier_weights"] for budget in budgets}
@@ -88,9 +111,13 @@ def summarize(manifest, rows, weight, replicates, seed):
             group = metrics[(row["side"], *key[:2], budget)]
             for metric in METRICS:
                 group[metric].append(points[weight, budget].get(metric))
+            group["early_stop_share"].append(stopped_below_budget(row, budget))
     means = [dict(side=side, potential=potential, arm=arm, budget_h=budget, verifier_weight=weight,
+                  early_stop_share=mean_present(values["early_stop_share"]),
                   **{metric: mean_present(values[metric]) for metric in METRICS})
              for (side, potential, arm, budget), values in sorted(metrics.items())]
+    for row in means:
+        row["early_stop_flag"] = row["early_stop_share"] > EARLY_STOP_THRESHOLD
     rng = np.random.default_rng(seed)
     output, board_samples = [], {}
     errors = {(row["side"], row["potential"]): row for row in potential_table(manifest, rows)}
@@ -152,7 +179,6 @@ def plot(path, summaries, means, manifest, side, weight, *, flips):
     axes = fig.subplots(len(budgets), len(panels), squeeze=False)
     families = {"exact": ("Exact", "o"), "const": ("Constant", "P"), "lookahead": ("Lookahead", "^"),
                 "noisy": ("Noisy", "s"), "learned": ("Learned", "D")}
-    reference_lines = {PLUGIN: "-", "plugin_exclusion": "--", "l2r_exclusion": ":"}
     shown_families = set()
     for row_axes, budget in zip(axes, budgets):
         masked = []
@@ -160,25 +186,23 @@ def plot(path, summaries, means, manifest, side, weight, *, flips):
             if budget < options["particles"]:
                 masked.append(f"N={options['particles']}")
                 continue
-            points = sorted(points_by_arm[budget, arm], key=lambda row: row[x_key])
+            points = points_by_arm[budget, arm]
             color = options["color"]
             for axis, (_, metric, low, high, _) in zip(row_axes, panels):
-                xs, ys = [], []
                 for row in points:
                     potential = row["potential"]
-                    value = row[metric] if low else metrics[budget, arm, potential][metric]
+                    point_metrics = metrics[budget, arm, potential]
+                    value = row[metric] if low else point_metrics[metric]
                     if value is None:
                         continue
                     x = row[x_key]
-                    xs.append(x)
-                    ys.append(value)
                     family = potential.split("-", 1)[0]
                     shown_families.add(family)
                     if low:
                         axis.vlines(x, row[low], row[high], color=color, linewidth=0.9, alpha=0.60)
-                    axis.scatter(x, value, color=color, marker=families[family][1], s=22, alpha=0.85)
-                if options["reference"] and xs:
-                    axis.plot(xs, ys, color=color, linewidth=0.8, linestyle=reference_lines[arm], alpha=0.7)
+                    face = "none" if point_metrics["early_stop_flag"] else color
+                    axis.scatter(x, value, facecolors=face, edgecolors=color, marker=families[family][1],
+                                 s=28, linewidths=1.2, alpha=0.85)
         row_axes[0].set_ylabel(f"{budget}H · distinct routes")
         row_axes[1].set_ylabel("Distinct routes")
         if masked:
@@ -194,17 +218,19 @@ def plot(path, summaries, means, manifest, side, weight, *, flips):
     for axis in axes[-1]:
         axis.set_xlabel(r"Conditional sibling TV ($\epsilon_{\mathrm{mis}}$)" if flips else "Mean sibling TV (ε)")
     methods = [
-        Line2D([], [], color=row["color"], label=row["label"], linestyle=reference_lines.get(arm, "-"))
-        for arm, row in arms.items()
+        Line2D([], [], color=row["color"], label=row["label"], marker="s", linestyle="")
+        for row in arms.values()
     ]
     markers = [Line2D([], [], color="#555555", label=label, marker=marker, linestyle="")
                for family, (label, marker) in families.items() if family in shown_families]
-    fig.tight_layout(rect=(0, 0.10, 1, 0.95))
-    fig.legend(handles=methods, loc="lower center", bbox_to_anchor=(0.5, 0.045), ncol=5, frameon=False)
-    fig.legend(handles=markers, loc="lower center", ncol=5, frameon=False)
+    markers.append(Line2D([], [], color="#555555", label="More than 10% stopped below budget",
+                          marker="o", markerfacecolor="none", linestyle=""))
+    fig.tight_layout(rect=(0, 0.065, 1, 0.89))
+    fig.legend(handles=methods, loc="upper center", bbox_to_anchor=(0.5, 0.965), ncol=5, frameon=False)
+    fig.legend(handles=markers, loc="lower center", bbox_to_anchor=(0.5, 0.01), ncol=6, frameon=False)
     cost = f"adjusted cost (cᵥ={weight:g})" if weight else "model NFE"
     group = "q > 0" if flips else "q = 0"
-    fig.suptitle(f"{side}×{side} boards · {group} · {cost} · paired 95% intervals for coverage gains")
+    fig.suptitle(f"{side}×{side} boards · {group} · {cost} · paired 95% intervals for coverage gains", y=0.99)
     fig.savefig(path, dpi=180)
 
 
@@ -220,6 +246,7 @@ def main():
     manifest, rows = load(args.input)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     write_csv(args.output_dir / "potential-errors.csv", potential_table(manifest, rows))
+    write_csv(args.output_dir / "early-stops.csv", early_stop_table(manifest, rows))
     sides = sorted({entry["side"] for entry in manifest["boards"]})
     for weight in manifest["verifier_weights"]:
         gain, means = summarize(manifest, rows, weight, args.bootstrap, args.seed)

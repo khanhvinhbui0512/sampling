@@ -172,7 +172,7 @@ LEARNED_SIZES = (1_000, 10_000, 100_000)
 EXACT = PotentialSpec("exact")
 CONST = PotentialSpec("const")
 PILOT_LOOKAHEAD_TIMING = PotentialSpec("lookahead-8", depth=8)
-PILOT_POTENTIALS = (EXACT, CONST, PotentialSpec("lookahead-2", depth=2), PILOT_LOOKAHEAD_TIMING,
+PILOT_POTENTIALS = (PILOT_LOOKAHEAD_TIMING, EXACT, CONST, PotentialSpec("lookahead-2", depth=2),
                     PotentialSpec("noisy-s1-q0", sigma=1.0),
                     PotentialSpec("noisy-s1-q0.2", sigma=1.0, q=0.2),
                     PotentialSpec("learned-10000", samples=10_000))
