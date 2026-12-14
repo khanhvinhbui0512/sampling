@@ -11,5 +11,5 @@
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
 export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 PYTHONDONTWRITEBYTECODE=1
-"$HOME/data/envs/mdmvgb/bin/python" -u -m src.maze.v3 --pilot \
-    --output-dir "${MAZE_V3_OUTPUT:-outputs/cecs/maze_v3/pilot-$SLURM_JOB_ID}"
+"$HOME/data/envs/mdmvgb/bin/python" -u -m src.maze.v3 --pilot --stage all \
+    --output-dir "${MAZE_V3_OUTPUT:-outputs/cecs/maze_v3/pilot-$SLURM_JOB_ID}" "$@"

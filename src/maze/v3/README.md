@@ -1,125 +1,134 @@
-# Maze v3 revision 3
+# Maze v3 revision 4
 
-The experiment samples the masked model's fixed-ending left-to-right law
-conditioned on exact maze validity. A virtual root draws the ending length
-from the all-mask EOS scores and each subsequent model distribution is
-normalized over U, D, L and R. The exact guide is the unnormalized
-conditional success mass computed bottom-up on the enumerated route trie.
-The evaluation board range is 200 to 50,000 valid routes for both sizes.
+The target π is the masked model's fixed-ending left-to-right law conditioned
+on exact maze validity. The length root reveals the EOS position, and each
+subsequent reveal chooses a direction. The exact guide V* is the base model's
+probability of completing a valid route from that prefix, computed on the
+enumerated route trie. The advisor's count potential is the special case of V*
+where the base law is uniform over completions, up to the common normalization
+for the remaining length. Both sides use boards with 200 to 50,000 valid routes.
 
-The primary cost is model NFE in units of the board's token horizon H.
-The all-mask length row is computed once per board-checkpoint and billed once
-to each stream. Every stream uses the same state-keyed proposal-row cache,
-including CARS. Repeated rows and duplicate states in an SMC batch cost zero
-model NFE. The cache-only stop applies at attempt boundaries once 64H
-decisions have accumulated without a new model row or a new distinct valid
-route. A decision is one plug-in or CARS draw iteration, one VGB transition
-step, or one active particle's SMC step. An attempt that adds a row or a
-distinct valid route resets the counter.
-Preparation, exact-oracle construction and ε diagnostics are timed separately.
-Adjusted curves add 0.1 or 1 times `value_calls`, which counts distinct partial
-states evaluated by the stream. Lookahead records internal model rows as
-`lookahead_rows` through a private verifier proposal. Terminal grades are free
-and `terminal_checks` counts distinct terminal states graded by the stream.
-Exclusion applies on the final reveal.
+## Matched compute and diagnostics
 
-VGB and VGB-Momentum use λ=0 on the prefix tree. The forward edge has mass
-p(t|z) times the child value and the reverse edge has mass equal to that
-child value. A single chain continues through terminal visits and failed
-windows of 8H transitions. VGB and SMC initialize the virtual root to one.
-False-zero fixed-ending states and action prefixes permanently remove their
-continuation cones for VGB and SMC.
-When a noisy guide flips an impossible prefix to positive, its seed value is
-the probability of one remaining suffix under uniform four-action fills.
-The `const` guide equals one on every non-terminal state. An all-zero sibling
-law has ε equal to one. For ε_mis, condition the exact sibling law on retaining
-its nonzero estimated mass and compute TV against the estimated sibling law.
-The table reports how many parents contribute to ε_mis, which is undefined for
-parents whose entire true mass is removed.
+Primary budgets are 8H, 32H, 128H and 512H, where H is the board's token
+horizon. Reveals are billed over every draw, particle and chain. Length counts
+as one reveal and PAD is free. VGB remasks and direction switches count only
+in the decisions sensitivity. SMC charges a batch of active particles on each
+step and preserves completions that precede a budget interruption. A final
+batch larger than the remainder binds the budget and records its active
+particles as interrupted. Zero root mass and CARS support exhaustion are
+reported separately. Memoized model rows, value calls, lookahead rows and
+terminal grades are logged. The two adjusted curves add either 0.1 or 1 per
+value call to reveal cost.
 
-SMC counts a valid output when a particle completes and a failure when a
-particle dies. Each finished population contributes those events to coverage,
-valid outputs per model NFE, duplicate share and failure share, including
-events before intermediate resampling. Fidelity uses a systematic resample
-by the final log-weights. The resample is the identity at equal weights.
-A cutoff that interrupts an SMC population counts N failures at that budget
-and discards that population's partial results. Other interrupted attempts
-count one budget failure.
+Whole-law TV `e` is the mean positive deficit of the likelihood ratio over
+256 draws from π. An independent 256 plug-in draws estimate failure rate
+`w`. Normalizing by the estimated success probability gives the conditional
+distortion estimate `d` when there are successes. `m` is π's mass on routes
+with zero plug-in probability. Sibling TV ε, conditional sibling TV and sibling
+AUC are descriptive. Figures use `e` on the horizontal axis. Positive-q guides
+are shown separately. Flips begin after the first action reveal. H5 uses the
+number of valid routes surviving every noisy prefix as the support ceiling and
+reports the dead-root share.
 
-CARS learns from rejected mass at the length root and action nodes. At a
-terminal parent the first visit can reject the invalid mass before drawing a
-valid token. This preserves the original conditional target across lengths.
-The grid skips CARS with learned pruning because the learned guide is strictly
-positive. Terminal-only CARS remains in those cells.
+VGB runs continuous λ=0 chains in round-robin windows of at most 8H decisions.
+Excursion depth is the distance from the previous leaf to the shallowest
+prefix reached before the chain next enters a leaf. Leaf re-entry is a return
+to the same leaf at the end of an excursion. SMC clone resamples surviving
+particles uniformly to fill dead slots and omits importance reweighting. CARS
+with pruning is a support reference. Its learned-guide cells are redundant
+with terminal-only CARS because the learned net is strictly positive.
 
-The fidelity null is IID samples from π. Its collision test uses the exact
-null expectation and variance with a conservative two-sided p-value.
-The first-three-move χ² p-value uses the asymptotic reference distribution.
-Inspect the reported smallest expected cell count when samples are sparse.
-The expected TV uses exact binomial marginal expectations at the observed
-sample count. The fidelity results are descriptive for dependent outputs.
-Figures show coverage gains over plain plug-in and the change in each arm's
-gain from its own exact-guide result. The paired 95% intervals bootstrap whole
-boards within each side, keeping all checkpoints and draws for a board together.
-Adjacent panels show the mean observed-to-expected collision ratio and valid
-outputs per model NFE. Ratios require a positive expected collision count.
-Figures split the q = 0 and q > 0 potentials, using ε and ε_mis respectively.
-Scatter markers identify potential families, including for the reference arms.
-SMC points below N·H are masked in the figures and retained in the CSVs.
-Hollow markers flag points where more than 10% of the streams stopped below
-the budget for a reason other than budget exhaustion. The comparison uses
-each stream's final model NFE against the point's nominal budget in model rows,
-including in adjusted-cost figures. Per-point shares and flags are in the
-metric CSVs. `early-stops.csv` reports the pooled share and flag by arm and
-budget across the grid and counts each reused control stream once.
-The pilot evaluates its 15×15 board at the first checkpoint before the other
-board-checkpoint units. Lookahead-8 runs first within that unit, alongside its
-comparison cells. The board-bootstrap interval is degenerate for the single
-15×15 pilot board.
+The separate fidelity pass collects 512 valid outputs per full stream. SMC
+samples one completed particle from each live population according to the
+softmax of its final log-weights. Coverage counts every completion before
+resampling. VGB fidelity is descriptive and uses batch means over leaf entries.
+Fidelity files include reveal, decision, value-call and memoized row costs per
+output. An empty guided support yields an unmatched stream and is visible in
+the fidelity summary.
+
+## Tuning and preregistration
+
+Preparation trains checkpoints 461–463 for 1,200 steps each. The spatial net
+uses six maze planes and six residual blocks. Its three sizes see every
+prefix of nested sets of 10k, 100k and 1M rollouts, with total training weight
+one per rollout. Each size early-stops on separate value-split boards. The
+first fitted-value iteration can optionally be enabled on the prepare job
+with `--fitted-value-iteration`. It uses a frozen teacher and exact terminal
+grade, with model selection still based on held-out rollout labels.
+
+Tuning uses 16 hash-disjoint boards per side. It measures exact base success
+per checkpoint, guide errors, and the coverage sweep. It freezes `M`, the
+H-F potential set, SMC's primary population size, VGB settings, board count
+and the preregistration code hash in `tuning.json`. For `M`, q and β refer to
+the potential definitions in the hypothesis table. The low/high learned
+acceptance endpoints are lookahead-4 and const. The learned gate uses pooled,
+side-stratified board intervals and requires two separated learned intervals
+between those endpoint intervals. The tuning MDE is the side-10 paired ratio
+standard error projected to 64 boards using one-sided α = 0.05 and 80% power.
+An empty M leaves the MDE undefined and retains 64 boards per side.
+
+`prereg-results.json` contains G0, H1, H2, H2s, H3, H-F, L, H4, H5 and E1.
+The confirmatory tests use 10,000 paired board resamples with seed 722 and the
+same per-board seeds across arms. Side 10 is confirmatory. Side 15 must show
+a positive H2 effect with a one-sided 95% lower bound above zero. The primary
+5% estimate and all three checkpoint signs are tested on side 10. H2s keeps
+the two alternate SMC population sizes and both VGB variants. H-F compares the
+absolute log of the ratio of pooled observed to expected collision pairs. It
+tests SMC against plug-in and the ordering across population sizes on the
+frozen distortion set. The isotonic e* interval reports an open upper endpoint
+when sufficient bootstrap resamples fail to cross 5%.
 
 ## Run on CECS
 
-Run these commands from the repository root with the project's CECS
-environment. The manifest records the Git revision and dirty flag when
-available, then falls back to `SOURCE_COMMIT` or `unknown`. Preparation keys
-hash the runtime modules and experiment config. Use revision 3 prepared and
-result directories for this protocol.
+Run from the `sampling/` repository root. The pilot runs every stage, including
+the preregistration dry run and plots. It uses all three checkpoints with two
+draw seeds, reduced training and diagnostic samples, two tuning boards and one
+eval board per side, and 32 matched fidelity outputs. It runs the side-15
+lookahead-8 timing cell first in coverage evaluation. Pilot verdicts carry
+`dry_run: true`.
 
 ```bash
 "$HOME/data/envs/mdmvgb/bin/python" -m unittest src.maze.v3.test_v3
-"$HOME/data/envs/mdmvgb/bin/python" -m unittest discover -s tests -p 'test_vgb_terminal.py'
-MAZE_V3_OUTPUT=outputs/cecs/maze_v3/pilot-r3 sbatch src/maze/v3/cecs_pilot.sbatch
-sbatch src/maze/v3/cecs_full.sbatch
+MAZE_V3_OUTPUT=outputs/cecs/maze_v3/pilot-r4 sbatch src/maze/v3/cecs_pilot.sbatch
 ```
 
-The full preparation job prints its exact `prepared_dir=` path. Use that
-path for the evaluation array. Tune shard count and time using the pilot
-`timing-*.jsonl` files and their `unit` events.
+The full run opens eval boards after the tuning freeze. Run each stage below
+using one root for the entire run. `afterok` dependencies also wait for every
+task in the preceding array. The array limit keeps GPU concurrency at two.
 
 ```bash
-export MAZE_V3_PREPARED=/path/printed/by/full/preparation
-export MAZE_V3_SHARD_COUNT=64
-sbatch --array=0-63%2 src/maze/v3/cecs_full.sbatch
+export MAZE_V3_ROOT=outputs/cecs/maze_v3/full-r4
+export MAZE_V3_SHARD_COUNT=256
+prep=$(sbatch --parsable src/maze/v3/cecs_prepare.sbatch)
+tune=$(sbatch --parsable --dependency=afterok:"${prep%%;*}" src/maze/v3/cecs_tune.sbatch)
+eval_job=$(sbatch --parsable --dependency=afterok:"${tune%%;*}" --array=0-255%2 src/maze/v3/cecs_full.sbatch)
+fidelity=$(sbatch --parsable --dependency=afterok:"${eval_job%%;*}" --array=0-255%2 src/maze/v3/cecs_fidelity.sbatch)
+prereg=$(sbatch --parsable --dependency=afterok:"${fidelity%%;*}" src/maze/v3/cecs_prereg.sbatch)
+sbatch --dependency=afterok:"${prereg%%;*}" src/maze/v3/cecs_analysis.sbatch
 ```
 
-The pilot has a 3-hour limit and defaults to `outputs/cecs/maze_v3/pilot-<job-id>`.
-Resubmit with the same `MAZE_V3_OUTPUT` path to resume it. The full array shares
-`outputs/cecs/maze_v3/eval-<prepared-directory-name>` by default. Resubmitting
-with the same prepared and output paths skips complete units. Each completed
-board-checkpoint has an atomic JSON file under `units/`. The analysis expects
-every unit in the manifest and writes potential diagnostics, early-stop, gain
-and metric CSVs, and figures per board size, cost and flip group. The analysis
-job requests 32 GB of host memory.
+The prepare job records the exact prepared directory in `prepared-path.json`.
+Preparation resumes at saved checkpoints. Calibration, coverage and fidelity
+resume at atomic board-checkpoint files. Resubmit a failed stage with the same
+root and submit downstream stages using the new dependency ID. Keep the shard
+count fixed when retrying specific array indices. `tuning-timing.jsonl` in the
+prepared directory and the per-shard eval and fidelity logs contain unit wall
+times. The final CPU jobs write `prereg-results.json`, CSVs and figures.
 
-```bash
-sbatch src/maze/v3/cecs_analysis.sbatch \
-    --input /path/to/evaluation-output --output-dir /path/to/analysis
-```
+Planning estimates are in RTX 5090 GPU-hours. The r3 pilot predates reveal
+billing, the spatial value net and matched fidelity, so use the r4 timing
+logs to revise these ranges before sizing array tasks.
 
-To run the analysis directly in an existing CECS allocation, use the same
-arguments.
+| Stage | Estimated GPU-hours |
+|---|---:|
+| Pilot, all stages | 0.5–3 |
+| Full preparation | 6–24 |
+| Full tuning | 8–24 |
+| Full coverage, 64 boards per side | 48–192 |
+| Full fidelity, 64 boards per side | 96–384 |
+| Preregistration and analysis | 0 |
 
-```bash
-"$HOME/data/envs/mdmvgb/bin/python" -m src.maze.v3.analysis \
-    --input /path/to/evaluation-output --output-dir /path/to/analysis
-```
+The coverage and fidelity ranges assume 384 board-checkpoint units. At 128
+boards per side, double those ranges. The fidelity estimate depends on how many
+potentials qualify in tuning and how often they produce valid outputs.

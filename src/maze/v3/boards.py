@@ -53,7 +53,7 @@ class Board:
 
 def make_boards(side, count, split, seed):
     """Hold out layouts by hash before choosing their horizon."""
-    if side not in SIDES or count < 1 or split not in {"train", "value", "eval"}:
+    if side not in SIDES or count < 1 or split not in {"train", "value", "tune", "eval"}:
         raise ValueError("Expected a supported side, positive count and known split.")
     rng = Random(f"maze-v3/boards/{side}/{split}/{seed}")
     size = side * side
@@ -66,7 +66,7 @@ def make_boards(side, count, split, seed):
         grid[0], grid[-1] = "S", "G"
         layout = "".join(grid)
         bucket = sha256(layout.encode()).digest()[0] % 5
-        layout_split = {0: "eval", 1: "value"}.get(bucket, "train")
+        layout_split = {0: "eval", 1: "value", 2: "tune"}.get(bucket, "train")
         if layout_split != split or layout in seen:
             continue
         seen.add(layout)

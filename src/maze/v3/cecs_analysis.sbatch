@@ -10,4 +10,6 @@
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
 export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 PYTHONDONTWRITEBYTECODE=1
-"$HOME/data/envs/mdmvgb/bin/python" -u -m src.maze.v3.analysis "$@"
+maze_v3_python="$HOME/data/envs/mdmvgb/bin/python"
+maze_v3_root="${MAZE_V3_ROOT:?Set MAZE_V3_ROOT to the run directory}"
+"$maze_v3_python" -u -m src.maze.v3.analysis --input "$maze_v3_root" --output-dir "$maze_v3_root/analysis" "$@"

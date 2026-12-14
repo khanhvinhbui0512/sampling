@@ -46,12 +46,7 @@ class Proposal:
         missing = list(dict.fromkeys(state for state in states if state not in rows))
         start = 0
         while start < len(missing):
-            size = 256
-            if self.calls is not None and self.row_counter == "model_nfe":
-                # Spend the remaining affordable rows before the next request fails.
-                room = max(1, self.calls.budgets[-1] - self.calls.counts["model_nfe"])
-                size = min(size, room)
-            batch = missing[start:start + size]
+            batch = missing[start:start + 256]
             logits = self.logits_batch([""] * len(batch), batch)
             pos = [state.index(MASK) for state in batch]
             probabilities = logits[range(len(batch)), pos, :len(ACTIONS)].double().softmax(-1).tolist()
@@ -164,7 +159,7 @@ class Fidelity:
             torch.tensor(df / 2, dtype=torch.float64),
             torch.tensor(chi2 / 2, dtype=torch.float64),
         )) if df else None
-        tv = max(0.0, 1 - sum(min(count / n, self.target[route]) for route, count in routes.items()))
+        tv = max(0.0, 1 - sum(min(count / n, self.target.get(route, 0.0)) for route, count in routes.items()))
         expected_tv = self.expected_tv(n)
         return dict(collision_pairs=pairs, collision_expected=expected_pairs, collision_p=collision_p,
                     collision_ratio=pairs / expected_pairs if expected_pairs else None,

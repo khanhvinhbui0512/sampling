@@ -1,0 +1,15 @@
+#!/bin/bash
+#SBATCH --job-name=nam_maze_v3_prereg
+#SBATCH --partition=rtx5090
+#SBATCH --qos=student
+#SBATCH --cpus-per-task=2
+#SBATCH --mem=32G
+#SBATCH --time=02:00:00
+#SBATCH --output=/home/%u/data/logs/%x-%j.out
+
+set -euo pipefail
+cd "$SLURM_SUBMIT_DIR"
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 PYTHONDONTWRITEBYTECODE=1
+maze_v3_python="$HOME/data/envs/mdmvgb/bin/python"
+maze_v3_root="${MAZE_V3_ROOT:?Set MAZE_V3_ROOT to the run directory}"
+"$maze_v3_python" -u -m src.maze.v3.prereg --input "$maze_v3_root"

@@ -1,7 +1,7 @@
 """Maze sampling with approximate intermediate values and exact terminal grades."""
 
 
-PROTOCOL = "maze-v3-r3"
+PROTOCOL = "maze-v3-r4"
 
 
 def unit_potentials(manifest, board, checkpoint):
