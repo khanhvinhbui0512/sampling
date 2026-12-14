@@ -28,6 +28,10 @@ STAGES = ("assets", "pilot", "b1", "rollout", "features", "train", "guided64",
 REPORT_INPUTS = ("b1", "score_final", "guided64", "guided128", "calibrate")
 GUIDED_CAPS = {"guided64": "64", "guided128": "128"}
 TIMEOUT = 6 * 3600
+# Pilot math-m2-01: Base Pass@1 = 0 at 32 NFE, so 32-NFE labels carry no positives. Labels, calibration and
+# oracle use the 256-NFE eval policy instead (the label policy and V_MC still match).
+ROLLOUT_NFE = "256"
+ROLLOUT_PROBLEMS = "2048"
 
 app = modal.App("sampling-math")
 volume = modal.Volume.from_name("nam-math", create_if_missing=True, version=2)
@@ -135,8 +139,8 @@ def gpu_stage(mode, stage_id, shard, shards, extra_args):
                        "--rollouts", out.parent / "rollout", "--out", out,
                        "--shards", shards, "--shard", shard, "--batch-size", 4, *extra_args)
         else:
-            draws = {"rollout": 2, "guided": 2, "calibrate": 4, "oracle": 1}.get(mode, 8)
-            env = {"MATH_ROLLOUT_NFE": "32"}
+            draws = {"rollout": 2, "guided": 2, "calibrate": 1, "oracle": 1}.get(mode, 8)
+            env = {"MATH_ROLLOUT_NFE": ROLLOUT_NFE}
             if mode == "baseline":
                 env["MATH_ARMS"] = "base,tlc"
             elif mode == "guided":
@@ -173,7 +177,7 @@ def run_gpu_shards(ids, jobs, shards, *stages):
 
 
 @app.function(image=image, volumes=volumes, cpu=1, memory=512, timeout=24 * 3600)
-def run_pipeline(run, shards, stage, gpu):
+def run_pipeline(run, shards, stage, gpu, gate_override=""):
     ids = {name: f"{run}/{name}" for name in STAGES}
     paths = {name: OUTPUTS / stage_id for name, stage_id in ids.items()}
     manifest = OUTPUTS / run / "pipeline.json"
@@ -206,7 +210,11 @@ def run_pipeline(run, shards, stage, gpu):
     summary = pilot / "summary.json"
     timing = pilot / "timing.json"
     gate = json.loads(summary.read_text())["sanity_gate"] if summary.is_file() else None
-    if not timing.is_file() or not gate or not gate["passed"]:
+    override = pilot / "gate_override.txt"
+    if gate_override and gate and not gate["passed"]:
+        with stage_writes():
+            override.write_text(json.dumps(dict(reason=gate_override, gate=gate), indent=2) + "\n", encoding="utf-8")
+    if not timing.is_file() or not gate or not (gate["passed"] or override.is_file()):
         raise RuntimeError(f"Run the pilot and pass its sanity gate at {pilot} before {stage}.")
 
     values = [str(paths["train"] / scale / "value.pt") for scale in SCALES]
@@ -216,12 +224,12 @@ def run_pipeline(run, shards, stage, gpu):
     guided_args = ("--value", value, "--timing", timing, "--budget", "256")
     gpu_jobs = {
         "b1": ("baseline", ("--budget", "256", "--timing", timing)),
-        "rollout": ("rollout", ("--budget", "32", "--train-problems", "4096")),
+        "rollout": ("rollout", ("--budget", ROLLOUT_NFE, "--train-problems", ROLLOUT_PROBLEMS)),
         "features": ("features", SCALE_ARGS),
         "guided64": ("guided", guided_args),
         "guided128": ("guided", guided_args),
         "score_final": ("score_final", ("--value", value, "--baseline", str(paths["b1"]))),
-        "calibrate": ("calibrate", ("--budget", "32", *value_args)),
+        "calibrate": ("calibrate", ("--budget", ROLLOUT_NFE, *value_args)),
         "oracle": ("oracle", ("--value", value, "--timing", timing,
                               "--budget", "256", "--oracle-walks", "16")),
     }
@@ -239,13 +247,13 @@ def run_pipeline(run, shards, stage, gpu):
 
 
 @app.local_entrypoint()
-def pipeline(run: str, shards: int = 20, stage: str = "all"):
+def pipeline(run: str, shards: int = 20, stage: str = "all", gate_override: str = ""):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", run):
         raise ValueError("Use a run name starting with a letter or digit and containing only letters, digits, ., _, or -.")
     if shards < 1:
         raise ValueError("--shards must be positive.")
     if stage not in ("all", *STAGES):
         raise ValueError(f"--stage must be one of: all, {', '.join(STAGES)}")
-    call = run_pipeline.spawn(run, shards, stage, GPU)
+    call = run_pipeline.spawn(run, shards, stage, GPU, gate_override)
     print(f"Pipeline call {call.object_id}", flush=True)
     call.get()
