@@ -234,7 +234,7 @@ def run_pipeline(run, shards, stage, gpu, gate_override=""):
                               "--budget", "256", "--oracle-walks", "16")),
     }
     cpu_jobs = {"train": SCALE_ARGS, "report": tuple(str(paths[name]) for name in REPORT_INPUTS)}
-    if stage == "all":
+    if stage in ("all", "main"):
         run_gpu_shards(ids, gpu_jobs, shards, "b1", "rollout")
         run_gpu_shards(ids, gpu_jobs, shards, "features")
         cpu_stage.remote("train", ids["train"], cpu_jobs["train"])
@@ -252,7 +252,7 @@ def pipeline(run: str, shards: int = 20, stage: str = "all", gate_override: str 
         raise ValueError("Use a run name starting with a letter or digit and containing only letters, digits, ., _, or -.")
     if shards < 1:
         raise ValueError("--shards must be positive.")
-    if stage not in ("all", *STAGES):
+    if stage not in ("all", "main", *STAGES):
         raise ValueError(f"--stage must be one of: all, {', '.join(STAGES)}")
     call = run_pipeline.spawn(run, shards, stage, GPU, gate_override)
     print(f"Pipeline call {call.object_id}", flush=True)
