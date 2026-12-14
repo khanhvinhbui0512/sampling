@@ -11,7 +11,9 @@ class BudgetExhausted(Exception):
 
 
 def fidelity_budget(horizon, outputs):
-    return 64 * outputs * horizon
+    # 4x the largest SMC population: SMC(64) at V* spends exactly 64*H reveals per output, so a 64x cap left it
+    # permanently unmatched and dropped every fidelity board (pilot 5274).
+    return 256 * outputs * horizon
 
 
 class Accounting:

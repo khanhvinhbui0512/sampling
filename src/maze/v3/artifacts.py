@@ -71,8 +71,13 @@ def fidelity_arms(manifest, potential):
     return ()
 
 
+DESCRIPTIVE_FIDELITY_ARMS = ("vgb", "vgb_momentum")
+
+
 def paired_fidelity(fidelity):
-    dropped = {key[2] for key, row in fidelity.items() if not row["matched"]}
+    # Only streams that enter G0 or H-F decide whether a board is complete; VGB fidelity at V* is descriptive.
+    dropped = {key[2] for key, row in fidelity.items()
+               if not row["matched"] and key[1] not in DESCRIPTIVE_FIDELITY_ARMS}
     return {key: row for key, row in fidelity.items() if key[2] not in dropped}, dropped
 
 
