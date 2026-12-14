@@ -21,17 +21,23 @@ HF_HOME = VOLUME_DIR / "hf"
 OUTPUTS = VOLUME_DIR / "outputs"
 REPORT_CONFIG = PROJECT_DIR / "src/text/math/report_config.json"
 GPU = os.environ.get("MODAL_GPU", "H100")
-SCALES = ("2000", "8000", "16000")
-SCALE_ARGS = ("--scales", *SCALES)
+SCALES = tuple(os.environ.get("MATH_SCALES", "2000 8000 16000").split())
+HELDOUT = os.environ.get("MATH_HELDOUT")
+SCALE_ARGS = ("--scales", *SCALES, *(("--heldout-states", HELDOUT) if HELDOUT else ()))
+B1_DRAWS = int(os.environ.get("MATH_B1_DRAWS", "8"))
+GUIDED_DRAWS = int(os.environ.get("MATH_GUIDED_DRAWS", "2"))
+CAL_DRAWS = int(os.environ.get("MATH_CAL_DRAWS", "1"))
 STAGES = ("assets", "pilot", "b1", "rollout", "features", "train", "guided64",
           "guided128", "score_final", "calibrate", "report", "oracle")
-REPORT_INPUTS = ("b1", "score_final", "guided64", "guided128", "calibrate")
+REPORT_INPUTS = tuple(os.environ.get("MATH_REPORT_INPUTS", "b1 score_final guided64 guided128 calibrate").split())
+KNOBS = ("MATH_SCALES", "MATH_HELDOUT", "MATH_B1_DRAWS", "MATH_GUIDED_DRAWS", "MATH_CAL_DRAWS",
+         "MATH_ROLLOUT_PROBLEMS", "MATH_REPORT_INPUTS", "MATH_MAIN_GUIDED")
 GUIDED_CAPS = {"guided64": "64", "guided128": "128"}
 TIMEOUT = 6 * 3600
 # Pilot math-m2-01: Base Pass@1 = 0 at 32 NFE, so 32-NFE labels carry no positives. Labels, calibration and
 # oracle use the 256-NFE eval policy instead (the label policy and V_MC still match).
 ROLLOUT_NFE = "256"
-ROLLOUT_PROBLEMS = "2048"
+ROLLOUT_PROBLEMS = os.environ.get("MATH_ROLLOUT_PROBLEMS", "2048")
 
 app = modal.App("sampling-math")
 volume = modal.Volume.from_name("nam-math", create_if_missing=True, version=2)
@@ -79,6 +85,8 @@ image = (
 )
 
 if modal.is_local():
+    # Containers must see the same knobs as the launcher: bake the launcher's values into the image env.
+    image = image.env({knob: os.environ[knob] for knob in KNOBS if knob in os.environ})
     # Keep the archive alive until the CLI finishes uploading the image layers.
     source_temp = TemporaryDirectory(prefix="sampling-math-")
     source = Path(source_temp.name)
@@ -139,7 +147,7 @@ def gpu_stage(mode, stage_id, shard, shards, extra_args):
                        "--rollouts", out.parent / "rollout", "--out", out,
                        "--shards", shards, "--shard", shard, "--batch-size", 4, *extra_args)
         else:
-            draws = {"rollout": 2, "guided": 2, "calibrate": 1, "oracle": 1}.get(mode, 8)
+            draws = {"rollout": 2, "guided": GUIDED_DRAWS, "calibrate": CAL_DRAWS, "oracle": 1}.get(mode, B1_DRAWS)
             env = {"MATH_ROLLOUT_NFE": ROLLOUT_NFE}
             if mode == "baseline":
                 env["MATH_ARMS"] = "base,tlc"
@@ -233,12 +241,13 @@ def run_pipeline(run, shards, stage, gpu, gate_override=""):
         "oracle": ("oracle", ("--value", value, "--timing", timing,
                               "--budget", "256", "--oracle-walks", "16")),
     }
-    cpu_jobs = {"train": SCALE_ARGS, "report": tuple(str(paths[name]) for name in REPORT_INPUTS)}
+    cpu_jobs = {"train": ("--scales", *SCALES), "report": tuple(str(paths[name]) for name in REPORT_INPUTS)}
     if stage in ("all", "main"):
         run_gpu_shards(ids, gpu_jobs, shards, "b1", "rollout")
         run_gpu_shards(ids, gpu_jobs, shards, "features")
         cpu_stage.remote("train", ids["train"], cpu_jobs["train"])
-        run_gpu_shards(ids, gpu_jobs, shards, "guided64", "guided128", "score_final", "calibrate")
+        run_gpu_shards(ids, gpu_jobs, shards, *os.environ.get("MATH_MAIN_GUIDED", "guided64 guided128").split(),
+                       "score_final", "calibrate")
         cpu_stage.remote("report", ids["report"], cpu_jobs["report"])
     elif stage in cpu_jobs:
         cpu_stage.remote(stage, ids[stage], cpu_jobs[stage])
