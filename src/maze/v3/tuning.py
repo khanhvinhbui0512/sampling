@@ -6,6 +6,7 @@ from statistics import NormalDist
 import numpy as np
 
 from .artifacts import prereg_hash
+from .potentials import PILOT_LOOKAHEAD_TIMING
 from .samplers import SMC_ARMS
 
 
@@ -14,6 +15,9 @@ ERROR_FLOOR = 0.05
 BOOTSTRAPS = 10_000
 BOOTSTRAP_SEED = 722
 PRIMARY_BUDGET = 128
+ALPHA = 0.05
+EXACT_MARGIN = 0.02
+TUNING_BOARD_COUNT = 16
 
 
 def tuning_configs(manifest):
@@ -44,16 +48,32 @@ def board_bootstrap(sides, *, pool=False, replicates=BOOTSTRAPS, seed=BOOTSTRAP_
     return indices
 
 
+def ratio_interval(numerator, denominator, indices):
+    total = denominator.sum()
+    num, den = numerator[indices].sum(axis=1), denominator[indices].sum(axis=1)
+    if total == 0 or (den == 0).any():
+        raise ValueError("Cannot estimate a ratio with a zero denominator")
+    change = num / den
+    low, high = np.quantile(change, [ALPHA, 1 - ALPHA])
+    return dict(estimate=float(numerator.sum() / total), lower95=float(low), upper95=float(high),
+                p=float((change <= 0).mean()))
+
+
 def learned_gate(summary, intervals, specs):
     low, high = "lookahead-4", "const"
     learned = [spec["name"] for spec in specs if spec["samples"]]
     between = [name for name in learned
                if summary[low]["e"] < summary[name]["e"] < summary[high]["e"]
                and intervals[low][1] < intervals[name][0] and intervals[name][1] < intervals[high][0]]
-    separated = [(left, right) for left in between for right in between
-                 if left != right and intervals[left][1] < intervals[right][0]]
-    return dict(supported=bool(separated), between=between, separated_pairs=separated,
+    return dict(supported=len(between) >= 2, between=between,
                 intervals={name: intervals[name] for name in (low, *learned, high)})
+
+
+def choose_config(candidates, scores, exact_stats):
+    admissible = [name for name in candidates if exact_stats[name]["admissible"]]
+    if admissible:
+        return max(admissible, key=scores.__getitem__), False
+    return min(candidates, key=lambda name: abs(exact_stats[name]["estimate"])), True
 
 
 def freeze_tuning(manifest, configs, sweep, units, value_split):
@@ -64,7 +84,7 @@ def freeze_tuning(manifest, configs, sweep, units, value_split):
     sides = [group[0]["side"] for group in boards]
     indices = board_bootstrap(sides, pool=True)
     pilot = manifest["mode"] == "pilot"
-    specs = [spec for spec in manifest["potentials"] if not (pilot and spec["name"] == "lookahead-8")]
+    specs = [spec for spec in manifest["potentials"] if not (pilot and spec["name"] == PILOT_LOOKAHEAD_TIMING.name)]
     metrics = ("e", "w", "d", "m", "epsilon", "epsilon_mis", "sibling_auc")
     summary, intervals = {}, {}
     for spec in specs:
@@ -80,36 +100,43 @@ def freeze_tuning(manifest, configs, sweep, units, value_split):
 
     selected = [spec["name"] for spec in specs if spec["q"] == 0 and spec["beta"] == 1 and eligible(spec)
                 and summary[spec["name"]]["w"] <= 0.8 and summary[spec["name"]]["e"] >= ERROR_FLOOR]
-    # Fix the fidelity set from tuning d, including positive-q cells with a defined conditional law.
-    fidelity = [spec["name"] for spec in specs if eligible(spec) and summary[spec["name"]]["d"] is not None
-                and summary[spec["name"]]["d"] >= 0.1]
+    if not selected:
+        raise ValueError("Cannot freeze tuning: M is empty")
+    fidelity = ["exact", *(name for name in selected if name != "exact" and summary[name]["d"] is not None
+                           and summary[name]["d"] >= 0.1)]
 
     def distinct(config, potential):
         return np.asarray([np.mean([unit["distinct"][potential][config] for unit in group]) for group in boards])
 
     denominator = distinct("plugin", "exact")
+    exact_stats = {}
+    for name in configs:
+        stats = ratio_interval(distinct(name, "exact") - denominator, denominator, indices)
+        exact_stats[name] = dict(**stats, admissible=-EXACT_MARGIN <= stats["lower95"]
+                                 <= stats["upper95"] <= EXACT_MARGIN)
     scores = {name: float(sum((distinct(name, potential) - distinct("plugin", potential)).sum()
                               for potential in sweep) / (len(sweep) * denominator.sum())) for name in configs}
-    winners = {arm: max((name for name, (kind, _) in configs.items()
-                         if kind == arm or arm == "smc" and kind in SMC_ARMS), key=scores.__getitem__)
-               for arm in ("smc", "vgb", "vgb_momentum")}
+    winners = {"vgb": max((name for name, (kind, _) in configs.items() if kind == "vgb"), key=scores.__getitem__)}
+    fallback = {}
+    for arm, kinds in (("smc", SMC_ARMS), ("vgb_momentum", ("vgb_momentum",))):
+        candidates = [name for name, (kind, _) in configs.items() if kind in kinds]
+        winners[arm], fallback[arm] = choose_config(candidates, scores, exact_stats)
     chosen = {arm: configs[arm][1] for arm in SMC_ARMS}
     chosen.update({arm: configs[name][1] for arm, name in winners.items()})
     primary = winners["smc"]
-    mde = None
-    if selected:
-        side10 = np.asarray(sides) == 10
-        numerator = np.mean([distinct(primary, name) - distinct("plugin", name) for name in selected], axis=0)[side10]
-        base = denominator[side10]
-        effect = numerator.sum() / base.sum()
-        influence = (numerator - effect * base) / base.mean()
-        normal = NormalDist()
-        mde = float((normal.inv_cdf(0.95) + normal.inv_cdf(0.80)) * influence.std(ddof=1) / np.sqrt(64))
-    board_count = 128 if mde is not None and mde > SESOI else 64
+    side10 = np.asarray(sides) == 10
+    numerator = np.mean([distinct(primary, name) - distinct("plugin", name) for name in selected], axis=0)[side10]
+    base = denominator[side10]
+    effect = numerator.sum() / base.sum()
+    influence = (numerator - effect * base) / base.mean()
+    normal = NormalDist()
+    mde = float((normal.inv_cdf(0.95) + normal.inv_cdf(0.80)) * influence.std(ddof=1) / np.sqrt(64))
+    board_count = 128 if mde > SESOI else 64
     return dict(protocol=manifest["protocol"], preparation_key=manifest["preparation_key"],
                 prereg_sha256=prereg_hash(), sesoi=SESOI, board_count=1 if pilot else board_count,
                 mde_at_64=mde, mde_power=0.8, M=selected, learned_gate=gate, fidelity_potentials=fidelity,
                 sweep_potentials=sweep, sweep_delta_rel=scores, chosen_configs=chosen, smc_primary=primary,
+                exact_delta_rel_ci90=exact_stats, selected_configs=winners, exact_equivalence_fallback=fallback,
                 base_success_rate={str(seed): float(np.mean([unit["base_success_rate"] for unit in units
                                                             if unit["checkpoint"] == seed]))
                                    for seed in manifest["checkpoints"]},

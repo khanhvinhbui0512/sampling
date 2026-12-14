@@ -1,9 +1,11 @@
 """CPU checks for the Maze v3 revision."""
 
+import json
 import math
 import unittest
 from collections import Counter
 from copy import deepcopy
+from io import BytesIO
 from pathlib import Path
 from random import Random
 from tempfile import TemporaryDirectory
@@ -17,15 +19,19 @@ from ..task import EOS, MASK, PAD, Maze
 from . import __main__ as cli
 from .accounting import Accounting, BudgetExhausted
 from .analysis import early_stop_table
-from .boards import MODEL_HORIZON, Board, enumerate_routes
+from .artifacts import fidelity_arms, paired_fidelity
+from .boards import BOARD_SEED, ENUM_LIMIT, MIN_ROUTES, MODEL_HORIZON, MODEL_SIDE, Board, enumerate_routes, make_boards
 from .evaluation import Fidelity, Proposal, l2r_target
-from .potentials import CONST, EXACT, Lookahead, Noisy, PotentialSpec, law_diagnostics, potential_error, support_ceiling
-from .prereg import holm, hypothesis_h2, isotonic_crossing, ratio_interval
+from .potentials import (
+    CONST, EXACT, Lookahead, Noisy, PotentialSpec, law_diagnostics, potential_error, spatial_planes, support_ceiling,
+)
+from .prereg import holm, hypothesis_fidelity, hypothesis_h1, hypothesis_h2, isotonic_crossing, preregistered_results
 from .samplers import (
     CONTROL_ARMS, GUIDED_ARMS, SMC_ARMS, CarsStream, Task, VGBChain, diagnostic_families, draw_plugin,
     draw_smc, run_stream, weighted_family,
 )
 from .training import board_tensors, prefix_batch
+from .tuning import choose_config, freeze_tuning, learned_gate, ratio_interval
 
 
 class ToyModel(nn.Module):
@@ -129,8 +135,23 @@ class MazeV3Tests(unittest.TestCase):
         short, long = (1, 3, EOS, PAD, PAD), (1, 0, 3, 1, EOS)
         self.assertEqual(calls.routes, Counter({short: 1, long: 4}))
         self.assertEqual(calls.failed, 2)
+        self.assertEqual(calls.counts["reveals"], 18)
         self.assertEqual(fidelity, long)
         self.assertFalse(calls.fidelity_routes)
+
+    @torch.inference_mode()
+    def test_smc_clone_uses_only_unfinished_donors(self):
+        calls = Accounting((100,))
+        proposal = Proposal(self.model, self.board, calls)
+        task = Task(self.board, calls, CONST.bind(self.board, proposal, self.endings, self.exact, {}))
+        rngs = [Mock() for _ in range(4)]
+        for rng, choices in zip(rngs, [(0, 1, 3), (1, 1, 0, 3, 1), (0, 0, 3, 1), (0, 2, 3, 1)]):
+            rng.choices.side_effect = [[choice] for choice in choices]
+        rng = Mock()
+        rng.choice.side_effect = lambda donors: donors[0]
+        draw_smc(task, proposal, self.endings, rng, 4, particle_rngs=rngs, clone=True)
+        self.assertEqual([call.args[0] for call in rng.choice.call_args_list], [[1], [1]])
+        self.assertEqual(calls.routes, Counter({(1, 3, EOS, PAD, PAD): 1, (1, 0, 3, 1, EOS): 3}))
 
     @torch.inference_mode()
     def test_smc_keeps_completed_particles_when_the_budget_interrupts_the_population(self):
@@ -325,6 +346,15 @@ class MazeV3Tests(unittest.TestCase):
         self.assertAlmostEqual(point["tv"], 1 - self.target[route])
         self.assertEqual(point["collision_expected"], 0)
 
+    def test_fidelity_chi_square_pools_rare_prefixes(self):
+        routes = [(i, i, i, EOS) for i in range(4)]
+        target = dict(zip(routes, (0.6, 0.3, 0.06, 0.04)))
+        observed = Counter(dict(zip(routes, (27, 18, 1, 4))))
+        result = Fidelity(target).metrics(observed, 50)
+        self.assertEqual(result["prefix_chi2_df"], 2)
+        self.assertEqual(result["prefix_min_expected"], 5)
+        self.assertAlmostEqual(result["prefix_chi2"], 0.9)
+
     def test_early_stop_report_uses_final_reveals_and_counts_reused_controls_once(self):
         rows = {}
         statuses = [("zero_mass", 39), ("support_exhausted", 40), ("budget", 39)] + [("budget", 160)] * 7
@@ -460,6 +490,40 @@ class MazeV3Tests(unittest.TestCase):
         self.assertEqual(row["reveals_per_output"], row["counts"]["reveals"] / outputs)
 
     @torch.inference_mode()
+    def test_fidelity_cap_marks_even_the_last_output_unmatched(self):
+        for cap, produced in ((2, 0), (3, 1)):
+            with self.subTest(cap=cap):
+                row = run_stream(self.model, self.board, EXACT, "plugin", 21, (cap,), self.endings[:1], self.exact, {},
+                                 fidelity=Fidelity(self.target), outputs=1)
+                self.assertEqual((row["stop"], row["fidelity_n"], row["matched"]), ("budget", produced, False))
+
+    def test_fidelity_grid_and_paired_board_threshold(self):
+        tuning = dict(fidelity_potentials=["exact", "lookahead-2"], smc_primary="smc16")
+        manifest = dict(tuning=tuning)
+        self.assertEqual(fidelity_arms(manifest, "lookahead-2"), ("plugin", "smc16"))
+        self.assertEqual(fidelity_arms(manifest, "const"), ())
+        self.assertEqual(fidelity_arms(manifest, "exact"), ("plugin", *SMC_ARMS, "vgb", "vgb_momentum"))
+        ids = list("abcd")
+        board = Mock()
+        board.board_ids.return_value = ids
+        rows = {(potential, arm, key, 461, 0): dict(
+            board=key, reused_control=False, matched=(arm, key) != ("vgb", "d"),
+            collision_pairs=20 if arm == "plugin" else 10, collision_expected=10,
+        ) for potential in tuning["fidelity_potentials"] for arm in fidelity_arms(manifest, potential) for key in ids}
+        paired, dropped = paired_fidelity(rows)
+        self.assertEqual(dropped, {"d"})
+        self.assertTrue(all(key[2] != "d" for key in paired))
+        result = hypothesis_fidelity(board, rows, paired, dropped, tuning["fidelity_potentials"], 512, "smc16")
+        self.assertTrue(result["evaluable"])
+        self.assertTrue(result["supported"])
+        self.assertEqual((result["complete_boards"], result["dropped_boards"], result["p"]), (3, 1, 0))
+        rows["exact", "vgb", "c", 461, 0]["matched"] = False
+        paired, dropped = paired_fidelity(rows)
+        result = hypothesis_fidelity(board, rows, paired, dropped, tuning["fidelity_potentials"], 512, "smc16")
+        self.assertFalse(result["evaluable"])
+        self.assertIsNone(result["p"])
+
+    @torch.inference_mode()
     def test_exact_whole_law_diagnostics_and_false_zero_support(self):
         proposal = Proposal(self.model, self.board)
         families = list(diagnostic_families(self.board, proposal, self.endings, self.exact, draws=16))
@@ -472,12 +536,70 @@ class MazeV3Tests(unittest.TestCase):
         self.assertEqual(support_ceiling(self.board, self.exact, self.routes, 1.0), 0)
         self.assertEqual(support_ceiling(self.board, self.exact, self.routes, 0), len(self.routes))
 
+    @torch.inference_mode()
+    def test_law_diagnostics_are_json_and_weights_only_compatible(self):
+        proposal = Proposal(self.model, self.board)
+        families = list(diagnostic_families(self.board, proposal, self.endings, self.exact, draws=8))
+        zero = Mock()
+        zero.bind.return_value = lambda states: [0.0] * len(states)
+        for spec, dead_root in ((EXACT, False), (zero, True)):
+            diagnostics = law_diagnostics(self.board, proposal, self.endings, self.exact, {}, spec, families, draws=8)
+            self.assertIs(diagnostics["dead_root"], dead_root)
+            self.assertEqual(json.loads(json.dumps(diagnostics, allow_nan=False)), diagnostics)
+            checkpoint = dict(weights=self.model.state_dict(), value_labels={16: {"value_split": [diagnostics]}})
+            buffer = BytesIO()
+            torch.save(checkpoint, buffer)
+            buffer.seek(0)
+            loaded = torch.load(buffer, weights_only=True)
+            self.assertEqual(loaded["value_labels"], checkpoint["value_labels"])
+            torch.testing.assert_close(loaded["weights"], checkpoint["weights"])
+
     def test_prereg_uses_ratio_of_pooled_board_totals_and_holm(self):
         result = ratio_interval(np.array([2, 0]), np.array([10, 30]), np.array([[0, 0], [1, 1], [0, 1]]))
         self.assertEqual(result["estimate"], 0.05)
         self.assertAlmostEqual(result["p"], 1 / 3)
         adjusted = holm({"smc4": 0.01, "vgb": 0.04, "vgb_momentum": 0.03})
         self.assertEqual(adjusted, {"smc4": 0.03, "vgb_momentum": 0.06, "vgb": 0.06})
+        with self.assertRaisesRegex(ValueError, "zero denominator"):
+            ratio_interval(np.array([1, 0]), np.array([0, 0]), np.array([[0, 1]]))
+        with self.assertRaisesRegex(ValueError, "zero denominator"):
+            ratio_interval(np.array([1, 0]), np.array([5, 0]), np.array([[1, 1]]))
+
+    def test_prereg_rejects_a_runtime_hash_mismatch(self):
+        with self.assertRaisesRegex(ValueError, "evaluation manifest code hash"):
+            preregistered_results(dict(code_hash="outdated"), {}, {})
+
+    def test_h1_uses_only_the_tuned_test_arms(self):
+        board = Mock()
+        board.interval.return_value = dict(upper95=0.01)
+        result = hypothesis_h1(board, "smc16")
+        self.assertTrue(result["supported"])
+        self.assertEqual(set(result["by_side"]), {"10", "15"})
+        self.assertEqual(set(result["by_side"]["10"]["128"]), {"smc16", "vgb", "vgb_momentum"})
+
+    def test_tuning_config_prefers_equivalence_then_falls_back_to_closest(self):
+        scores = dict(best=0.10, eligible=0.05, closest=0.01)
+        exact = dict(best=dict(estimate=0.04, admissible=False), eligible=dict(estimate=-0.01, admissible=True),
+                     closest=dict(estimate=0.005, admissible=False))
+        self.assertEqual(choose_config(list(scores), scores, exact), ("eligible", False))
+        exact["eligible"]["admissible"] = False
+        self.assertEqual(choose_config(list(scores), scores, exact), ("closest", True))
+
+    def test_learned_gate_allows_overlapping_learned_intervals(self):
+        errors = {"lookahead-4": 0.1, "small": 0.3, "large": 0.4, "const": 0.8}
+        intervals = {"lookahead-4": (0, 0.2), "small": (0.25, 0.45), "large": (0.3, 0.5), "const": (0.7, 0.9)}
+        specs = [dict(name="small", samples=16), dict(name="large", samples=32)]
+        result = learned_gate({name: {"e": e} for name, e in errors.items()}, intervals, specs)
+        self.assertTrue(result["supported"])
+        self.assertEqual(result["between"], ["small", "large"])
+
+    def test_freeze_rejects_empty_m(self):
+        names = ("lookahead-4", "const")
+        specs = [dict(name=name, samples=0, q=0, beta=1) for name in names]
+        error = dict(e=0, w=0, d=0, m=0, epsilon=0, epsilon_mis=0, sibling_auc=1, dead_root=False)
+        unit = dict(board="board", side=10, diagnostics={name: error for name in names})
+        with self.assertRaisesRegex(ValueError, "M is empty"):
+            freeze_tuning(dict(mode="full", potentials=specs), {}, [], [unit], {})
 
     def test_h2_requires_replication_and_all_checkpoint_signs(self):
         board = Mock(checkpoints=[461, 462, 463])
@@ -501,6 +623,45 @@ class MazeV3Tests(unittest.TestCase):
                                                  [1, MASK, EOS, PAD, PAD], list(route)])
         self.assertEqual(labels.tolist(), [1] * 4)
         self.assertEqual(weights.tolist(), [0.25] * 4)
+
+    def test_spatial_planes_replay_maze_moves(self):
+        maze = Maze(("S#.", "...", "..G"))
+        board = Board(maze, 7, 1)
+        cases = [((), 7), ((1, 3), 2), ((1, 0), 2), ((3,), 3), ((0,), 3),
+                 ((1, 3, 1, 3), 0), ((1, 3, 1, 3), 1), ((1, 3, 1, 3, 0), 0), ((1, 3), 0)]
+        states, expected = [], []
+        walls = torch.tensor(board.features()).reshape(MODEL_SIDE, MODEL_SIDE).float()
+        for actions, left in cases:
+            state = (*actions, *((MASK,) * left))
+            if len(state) < board.horizon:
+                state += (EOS,) + (PAD,) * (board.horizon - len(state) - 1)
+            states.append(state)
+            current, alive = maze.start, True
+            planes = torch.zeros((6, MODEL_SIDE, MODEL_SIDE), dtype=torch.float32)
+            planes[0] = walls
+            planes[2][current] = float(True)
+            for action in actions:
+                dest = maze.moves[current][action] if current != maze.goal else None
+                if dest is None:
+                    alive = False
+                    break
+                current = dest
+                planes[2][current] = float(True)
+            planes[1][current] = float(True)
+            planes[3][maze.goal] = float(True)
+            planes[4].fill_(float(left) / MODEL_HORIZON)
+            planes[5].fill_(float(alive and ((current == maze.goal) == (left == 0))))
+            expected.append(planes)
+        count = len(states)
+        got = spatial_planes(walls.expand(count, -1, -1), torch.tensor(states),
+                             torch.tensor([maze.start] * count), torch.tensor([maze.goal] * count))
+        torch.testing.assert_close(got, torch.stack(expected), rtol=0, atol=1e-7)
+
+    def test_side_15_generates_128_eval_boards(self):
+        boards = make_boards(15, 128, "eval", BOARD_SEED)
+        self.assertEqual(len(boards), 128)
+        self.assertEqual(len({tuple(board.maze.rows) for board in boards}), 128)
+        self.assertTrue(all(board.side == 15 and MIN_ROUTES <= board.n_valid <= ENUM_LIMIT for board in boards))
 
     def test_isotonic_threshold_merges_violations(self):
         x = np.array([0.0, 0.2, 0.4, 0.6])

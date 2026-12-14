@@ -1,4 +1,4 @@
-"""Export the Maze v3 r4 coverage, error, fidelity and compute summaries."""
+"""Export the Maze v3 coverage, error, fidelity and compute summaries."""
 
 import argparse
 import csv
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .artifacts import load_grid
+from .artifacts import load_grid, paired_fidelity
 from .tuning import BOOTSTRAPS, BOOTSTRAP_SEED, PRIMARY_BUDGET, mean_present
 
 
@@ -122,6 +122,8 @@ def summarize(manifest, rows, mode, replicates, seed):
 def fidelity_table(fidelity, errors):
     by_group = defaultdict(list)
     lookup = {(row["side"], row["potential"]): row["e"] for row in errors}
+    paired, dropped = paired_fidelity(fidelity)
+    complete_boards = len({key[2] for key in paired})
     for row in fidelity.values():
         batches = row.get("batch_means", {})
         by_group[row["side"], row["potential"], row["arm"]].append(
@@ -129,12 +131,14 @@ def fidelity_table(fidelity, errors):
         )
     output = []
     for (side, potential, arm), rows in sorted(by_group.items()):
-        matched = [row for row in rows if row["matched"]]
-        means = {metric: mean_present([row.get(metric) for row in matched]) for metric in FIDELITY_METRICS}
+        included = [row for row in rows if row["board"] not in dropped]
+        means = {metric: mean_present([row.get(metric) for row in included]) for metric in FIDELITY_METRICS}
         if means["collision_expected"]:
             means["collision_ratio"] = means["collision_pairs"] / means["collision_expected"]
         output.append(dict(side=side, potential=potential, arm=arm, e=lookup[side, potential],
-                           streams=len(rows), matched_streams=len(matched), **means))
+                           streams=len(rows), matched_streams=sum(row["matched"] for row in rows),
+                           included_streams=len(included), complete_boards=complete_boards,
+                           dropped_boards=len(dropped), **means))
     return output
 
 
@@ -254,7 +258,7 @@ def analyze(output, manifest, rows, fidelity, *, replicates, seed):
             for flips, group in ((False, "q0"), (True, "q-positive")):
                 plot_coverage(output / f"gain-over-plugin-{side}-{suffix}-{group}.png",
                               gain, means, manifest, side, mode, flips=flips)
-            if mode == ("reveals", 0):
+            if mode == ("reveals", 0) and any(row["side"] == side for row in matched_fidelity):
                 plot_fidelity(output / f"fidelity-{side}.png", matched_fidelity, gain, manifest, side)
 
 

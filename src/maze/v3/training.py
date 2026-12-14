@@ -1,5 +1,6 @@
 """Train joint-size maze checkpoints and rollout-labelled value networks."""
 
+from math import isfinite
 from random import Random
 
 import torch
@@ -16,7 +17,12 @@ from .samplers import diagnostic_families
 SEEDS = (461, 462, 463)
 BATCH_SIZE = 64
 VALUE_EPOCHS = 12
-VALUE_BATCH = 32
+VALUE_BATCH = 256
+
+
+def value_epochs(size, pilot, fitted_value_iteration):
+    epochs = (2 if pilot else VALUE_EPOCHS) + int(fitted_value_iteration)
+    return min(epochs, 6) if size == 1_000_000 else epochs
 
 
 def padded(route):
@@ -167,7 +173,7 @@ def fit_value_nets(model, boards, data, validation_boards, validation, sizes, se
                    validation_rollouts=len(validation[2]), validation_positives=int(validation[2].sum()))
         best_loss, stale = float("inf"), 0
         teacher = None
-        epochs = 2 if pilot else VALUE_EPOCHS
+        supervised_epochs = value_epochs(size, pilot, fitted_value_iteration) - int(fitted_value_iteration)
         phases = (False, True) if fitted_value_iteration else (False,)
         for fitted in phases:
             if fitted:
@@ -175,7 +181,7 @@ def fit_value_nets(model, boards, data, validation_boards, validation, sizes, se
                 teacher.load_state_dict(best[size])
                 optimizer = torch.optim.AdamW(net.parameters(), lr=0.0001)
                 stale = 0
-            for epoch in range(1, epochs + 1 if not fitted else 2):
+            for epoch in range(1, (1 if fitted else supervised_epochs) + 1):
                 net.train()
                 for indices in torch.randperm(size).split(VALUE_BATCH):
                     grid, state, start, goal, low, high, label, weight = prefix_batch(boards, data, indices, device)
@@ -202,7 +208,10 @@ def fit_value_nets(model, boards, data, validation_boards, validation, sizes, se
                         scores.append(score.cpu())
                         positives.append(label.bool().cpu())
                 loss = sum(losses) / len(validation[2])
-                if loss < best_loss - 1e-5:
+                if not isfinite(loss) and size not in best:
+                    raise ValueError(f"Non-finite validation loss for checkpoint {seed}, {size} rollouts, "
+                                     f"epoch {epoch}, fitted={fitted}: {loss}")
+                if isfinite(loss) and loss < best_loss - 1e-5:
                     best_loss, stale = loss, 0
                     best[size] = {key: value.detach().cpu().clone() for key, value in net.state_dict().items()}
                     row.update(validation_loss=loss, validation_auc=auc_score(torch.cat(scores).numpy(),
@@ -218,15 +227,14 @@ def fit_value_nets(model, boards, data, validation_boards, validation, sizes, se
     return best, diagnostics
 
 
-def prepare_checkpoints(out, *, steps, sizes, device, stage, pilot, fitted_value_iteration):
-    pending = [seed for seed in SEEDS if not (out / f"checkpoint-{seed}.pt").exists()]
+def prepare_checkpoints(out, *, checkpoints, board_seed, steps, sizes, device, stage, pilot, fitted_value_iteration):
+    pending = [seed for seed in checkpoints if not (out / f"checkpoint-{seed}.pt").exists()]
     if not pending:
         return
-    split_seed = 20261214
-    train_boards = [board for side in SIDES for board in make_boards(side, 4 if pilot else 384, "train", split_seed)]
+    train_boards = [board for side in SIDES for board in make_boards(side, 4 if pilot else 384, "train", board_seed)]
     value_train, value_val = [], []
     for side in SIDES:
-        boards = make_boards(side, 4 if pilot else 192, "value", split_seed)
+        boards = make_boards(side, 4 if pilot else 192, "value", board_seed)
         holdout = 1 if pilot else 8
         value_val.extend(boards[:holdout])
         value_train.extend(boards[holdout:])

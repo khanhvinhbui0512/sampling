@@ -10,6 +10,10 @@ class BudgetExhausted(Exception):
     pass
 
 
+def fidelity_budget(horizon, outputs):
+    return 64 * outputs * horizon
+
+
 class Accounting:
     def __init__(self, budgets=()):
         if budgets and (tuple(sorted(set(budgets))) != tuple(budgets) or budgets[0] <= 0):

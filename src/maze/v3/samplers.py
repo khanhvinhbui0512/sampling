@@ -135,13 +135,17 @@ def draw_smc(task, proposal, endings, rng, size, *, fidelity_rng=None, particle_
         if not active:
             break
         calls.interrupted_failures = len(active)
-        calls.reveal(len(active))
         groups = list(families(proposal, task.root, endings, [states[i] for i in active]))
         scores = iter(task.values([state for children, _ in groups for state in children]))
-        for i, (children, probabilities) in zip(active, groups):
+        steps = []
+        for children, probabilities in groups:
             child_values = [next(scores) for _ in children]
             weights = [p * v for p, v in zip(probabilities, child_values)]
-            total = sum(weights)
+            steps.append((child_values, weights, sum(weights)))
+        reveals = sum(total > 0 for _, _, total in steps)
+        if reveals:
+            calls.reveal(reveals)
+        for i, (children, _), (child_values, weights, total) in zip(active, groups, steps):
             if total == 0:
                 states[i] = None
                 log_weights[i] = -math.inf
@@ -155,13 +159,13 @@ def draw_smc(task, proposal, endings, rng, size, *, fidelity_rng=None, particle_
             values[i] = child_values[choice]
             if MASK not in child:
                 calls.record_completion(child)
-        if not any(state is not None and MASK in state for state in states):
+        unfinished = [i for i, state in enumerate(states) if state is not None and MASK in state]
+        if not unfinished:
             break
         if clone:
-            survivors = [i for i, state in enumerate(states) if state is not None]
             for i, state in enumerate(states):
                 if state is None:
-                    donor = rng.choice(survivors)
+                    donor = rng.choice(unfinished)
                     states[i], values[i], log_weights[i] = states[donor], values[donor], 0
         else:
             ess = float(log_weights.softmax(0).square().sum().reciprocal())
@@ -360,6 +364,8 @@ def run_stream(model, board, spec, arm, seed, budgets, endings, exact, learned,
                         current_batch.clear()
     except BudgetExhausted:
         stop = "budget"
+    if outputs is not None and budgets and calls.counts["reveals"] == budgets[-1]:
+        stop = "budget"
     result = dict(counts=calls.counts, stop=stop or "outputs", valid=calls.valid, failed=calls.failed,
                   wall_seconds=perf_counter() - started)
     if outputs is None:
@@ -368,7 +374,7 @@ def run_stream(model, board, spec, arm, seed, budgets, endings, exact, learned,
         if current_batch:
             batches.append(fidelity.metrics(Counter(current_batch), len(current_batch)))
         metrics = {} if walkers else fidelity.metrics(calls.fidelity_routes, n)
-        result.update(fidelity_n=n, matched=n == outputs,
+        result.update(fidelity_n=n, matched=n == outputs and stop is None,
                       reveals_per_output=calls.counts["reveals"] / n if n else None,
                       decisions_per_output=calls.counts["decisions"] / n if n else None,
                       model_nfe_per_output=calls.counts["model_nfe"] / n if n else None,

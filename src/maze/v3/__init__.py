@@ -1,7 +1,10 @@
 """Maze sampling with approximate intermediate values and exact terminal grades."""
 
 
-PROTOCOL = "maze-v3-r4"
+PROTOCOL = "maze-v3-r5"
+BUDGET_MULTIPLIERS = (8, 32, 128)
+FULL_DIAGNOSTIC_DRAWS = 256
+FULL_FIDELITY_OUTPUTS = 512
 
 
 def unit_potentials(manifest, board, checkpoint):

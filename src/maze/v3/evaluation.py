@@ -152,9 +152,23 @@ class Fidelity:
         first = defaultdict(int)
         for route, count in routes.items():
             first[route[:3]] += count
-        expected = {prefix: n * p for prefix, p in self.first_three.items() if p > 0}
-        chi2 = sum((first[prefix] - mean) ** 2 / mean for prefix, mean in expected.items())
-        df = len(expected) - 1
+        cells, rare_observed, rare_expected = [], 0, 0.0
+        for prefix, probability in self.first_three.items():
+            mean = n * probability
+            if 0 < mean < 5:
+                rare_observed += first[prefix]
+                rare_expected += mean
+            elif mean >= 5:
+                cells.append((mean, first[prefix]))
+        if rare_expected:
+            if rare_expected < 5 and cells:
+                mean, observed = min(cells)
+                cells.remove((mean, observed))
+                rare_expected += mean
+                rare_observed += observed
+            cells.append((rare_expected, rare_observed))
+        chi2 = sum((observed - mean) ** 2 / mean for mean, observed in cells)
+        df = len(cells) - 1
         chi2_p = float(torch.special.gammaincc(
             torch.tensor(df / 2, dtype=torch.float64),
             torch.tensor(chi2 / 2, dtype=torch.float64),
@@ -164,5 +178,5 @@ class Fidelity:
         return dict(collision_pairs=pairs, collision_expected=expected_pairs, collision_p=collision_p,
                     collision_ratio=pairs / expected_pairs if expected_pairs else None,
                     prefix_chi2=chi2, prefix_chi2_df=df, prefix_chi2_p=chi2_p,
-                    prefix_min_expected=min(expected.values()), tv=tv, tv_expected=expected_tv,
+                    prefix_min_expected=min(mean for mean, _ in cells), tv=tv, tv_expected=expected_tv,
                     tv_relative=tv / expected_tv if expected_tv > 0 else None)

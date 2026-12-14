@@ -159,14 +159,14 @@ def spatial_planes(walls, states, start, goal):
     start_flat = start[:, 0] * MODEL_SIDE + start[:, 1]
     current_flat = torch.where(previous[:, 0] > 0, flat.gather(1, (previous - 1).clamp_min(0))[:, 0], start_flat)
     current = torch.zeros_like(walls).scatter_(1, current_flat[:, None], True)
-    visited = torch.zeros_like(walls)
+    visited = torch.zeros_like(walls).scatter_(1, start_flat[:, None], True)
     visited.scatter_(1, torch.where(valid_step, flat, start_flat[:, None]), True)
     goals = torch.zeros_like(walls).scatter_(1, goal_flat[:, None], True)
     left = (states == MASK).sum(dim=1)
     alive = ~illegal.any(dim=1) & ((current_flat == goal_flat) == (left == 0))
-    return torch.stack((walls, current, visited, goals,
+    return torch.stack((walls.float(), current.float(), visited.float(), goals.float(),
                         (left.float() / MODEL_HORIZON)[:, None].expand_as(walls),
-                        alive[:, None].expand_as(walls)), dim=1).reshape(batch, 6, MODEL_SIDE, MODEL_SIDE)
+                        alive.float()[:, None].expand_as(walls)), dim=1).reshape(batch, 6, MODEL_SIDE, MODEL_SIDE)
 
 
 class ResidualBlock(nn.Module):
@@ -239,20 +239,17 @@ PILOT_LEARNED_SIZES = (16, 32, 64)
 EXACT = PotentialSpec("exact")
 CONST = PotentialSpec("const")
 PILOT_LOOKAHEAD_TIMING = PotentialSpec("lookahead-8", depth=8)
-PILOT_POTENTIALS = (PILOT_LOOKAHEAD_TIMING, EXACT, CONST,
-                    *(PotentialSpec(f"lookahead-{h}", depth=h) for h in (0, 2, 4)),
-                    *(PotentialSpec(f"noisy-s{s:g}-q{q:g}", sigma=s, q=q)
-                      for s, q in ((0.25, 0), (1, 0), (1, 0.05), (1, 0.2), (2, 0))),
-                    *(PotentialSpec(f"learned-{n}", samples=n) for n in PILOT_LEARNED_SIZES),
-                    PotentialSpec("miscal-beta2", beta=2))
 FULL_POTENTIALS = (
     EXACT, CONST,
     *(PotentialSpec(f"lookahead-{h}", depth=h) for h in (0, 1, 2, 4, 8)),
     *(PotentialSpec(f"noisy-s{s:g}-q{q:g}", sigma=s, q=q)
-      for s in (0.25, 0.5, 1, 2) for q in (0, 0.01, 0.05, 0.2)),
+      for s in (0.25, 0.5, 1, 2) for q in ((0, 0.01, 0.05, 0.2) if s == 1 else (0,))),
     *(PotentialSpec(f"learned-{n}", samples=n) for n in LEARNED_SIZES),
     *(PotentialSpec(f"miscal-beta{beta:g}", beta=beta) for beta in (0.5, 2)),
 )
+PILOT_POTENTIALS = (PILOT_LOOKAHEAD_TIMING,
+                    *(spec for spec in FULL_POTENTIALS if not spec.samples and spec != PILOT_LOOKAHEAD_TIMING),
+                    *(PotentialSpec(f"learned-{n}", samples=n) for n in PILOT_LEARNED_SIZES))
 
 
 def ranks(values):
@@ -297,7 +294,7 @@ def potential_error(predict, families, *, w=None):
         mass = estimated.sum()
         estimated = estimated / mass if mass else estimated
         if draw not in seen_draws:
-            dead_root = mass == 0
+            dead_root = bool(mass == 0)
             seen_draws.add(draw)
         log_ratio[draw] += log(estimated[choice]) - log(true_weights[choice]) if estimated[choice] else -np.inf
         epsilon.append(float(np.abs(true_weights - estimated).sum() / 2) if mass else 1.0)

@@ -8,6 +8,31 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from . import PROTOCOL, unit_potentials
+from .accounting import fidelity_budget
+from .samplers import SMC_ARMS
+
+
+REPO = Path(__file__).resolve().parents[3]
+FIDELITY_SIDE = 10
+FIDELITY_DRAWS = (0,)
+
+
+def source_code_hash():
+    runtime = Path(__file__).resolve().parent
+    files = [path for path in runtime.glob("*.py") if not path.name.startswith("test_")]
+    files.extend(runtime.glob("*.sh"))
+    files.extend(runtime.glob("*.sbatch"))
+    shared = ("algorithms/__init__.py", "algorithms/algorithm_utils.py", "algorithms/cars.py",
+              "algorithms/config.py", "algorithms/diffusion_baselines.py", "algorithms/diversity.py",
+              "algorithms/smc.py", "algorithms/tree_backtrack.py", "algorithms/vgb.py",
+              "algorithms/vgb_candidates.py", "algorithms/vgb_momentum.py", "algorithms/vgb_terminal.py",
+              "algorithms/vgb_tree.py", "algorithms/vgr.py", "maze/__init__.py", "maze/task.py", "maze/model.py")
+    files.extend(REPO / "src" / name for name in shared)
+    digest = sha256()
+    for path in sorted(files):
+        digest.update(path.relative_to(REPO).as_posix().encode() + b"\0")
+        digest.update(sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
 
 
 def read_json(path):
@@ -38,10 +63,17 @@ def prereg_hash():
 
 
 def fidelity_arms(manifest, potential):
-    if potential not in {"exact", *manifest["tuning"]["fidelity_potentials"]}:
-        return ()
-    return tuple(arm for arm in manifest["potential_arms"][potential]
-                 if arm in {"plugin", "smc4", "smc16", "smc64", "vgb", "vgb_momentum", "cars_terminal"})
+    tuning = manifest["tuning"]
+    if potential == "exact":
+        return ("plugin", *SMC_ARMS, "vgb", "vgb_momentum")
+    if potential in tuning["fidelity_potentials"]:
+        return ("plugin", tuning["smc_primary"])
+    return ()
+
+
+def paired_fidelity(fidelity):
+    dropped = {key[2] for key, row in fidelity.items() if not row["matched"]}
+    return {key: row for key, row in fidelity.items() if key[2] not in dropped}, dropped
 
 
 def load_grid(inputs, *, fidelity=False):
@@ -72,16 +104,21 @@ def load_grid(inputs, *, fidelity=False):
                     raise ValueError(f"Invalid or duplicate result {key} in {path}")
                 if fidelity:
                     outputs = manifest["fidelity_outputs"]
-                    if not 0 <= row["fidelity_n"] <= outputs or row["matched"] != (row["fidelity_n"] == outputs):
+                    reveals = row["counts"]["reveals"]
+                    cap = fidelity_budget(row["horizon"], outputs)
+                    matched = row["fidelity_n"] == outputs and row["stop"] == "outputs" and reveals < cap
+                    if not 0 <= row["fidelity_n"] <= outputs or reveals > cap or row["matched"] != matched:
                         raise ValueError(f"Fidelity output count does not match the manifest for {key} in {path}")
                 rows[key] = row
-    units = {(entry["board"], checkpoint) for entry in manifest["boards"] for checkpoint in manifest["checkpoints"]}
+    units = {(entry["board"], checkpoint) for entry in manifest["boards"] for checkpoint in manifest["checkpoints"]
+             if not fidelity or entry["side"] == FIDELITY_SIDE}
+    draws = FIDELITY_DRAWS if fidelity else manifest["draws"]
     expected = {
         (spec["name"], arm, board, checkpoint, draw)
         for board, checkpoint in units
         for spec in unit_potentials(manifest, board, checkpoint)
         for arm in (fidelity_arms(manifest, spec["name"]) if fidelity else manifest["potential_arms"][spec["name"]])
-        for draw in manifest["draws"]
+        for draw in draws
     }
     missing, unexpected = expected - rows.keys(), rows.keys() - expected
     if missing or unexpected or units != seen:

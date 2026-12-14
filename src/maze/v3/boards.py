@@ -8,6 +8,8 @@ from ..task import EOS, MASK, PAD, SYMBOLS, CompletionValue, Maze
 
 
 SIDES = (10, 15)
+BOARD_SEED = 20261214
+PILOT_BOARD_SEED = 20261215
 DENSITY = {10: 0.16, 15: 0.26}
 SLACKS = (0, 2, 4)
 ENUM_LIMIT = 50_000
