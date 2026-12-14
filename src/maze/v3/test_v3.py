@@ -508,7 +508,7 @@ class MazeV3Tests(unittest.TestCase):
         board.board_ids.return_value = ids
         rows = {(potential, arm, key, 461, 0): dict(
             board=key, reused_control=False, matched=(arm, key) != ("vgb", "d"),
-            collision_pairs=20 if arm == "plugin" else 10, collision_expected=10,
+            collision_pairs=20 if arm == "plugin" and potential != "exact" else 10, collision_expected=10,
         ) for potential in tuning["fidelity_potentials"] for arm in fidelity_arms(manifest, potential) for key in ids}
         paired, dropped = paired_fidelity(rows)
         self.assertEqual(dropped, {"d"})
@@ -517,6 +517,14 @@ class MazeV3Tests(unittest.TestCase):
         self.assertTrue(result["evaluable"])
         self.assertTrue(result["supported"])
         self.assertEqual((result["complete_boards"], result["dropped_boards"], result["p"]), (3, 1, 0))
+        self.assertTrue(result["exact_in_band"])
+        out_of_band = {key: dict(row, collision_pairs=20) if key[0] == "exact" and key[1] == "plugin" else row
+                       for key, row in rows.items()}
+        paired_oob, dropped_oob = paired_fidelity(out_of_band)
+        result = hypothesis_fidelity(board, out_of_band, paired_oob, dropped_oob,
+                                     tuning["fidelity_potentials"], 512, "smc16")
+        self.assertFalse(result["exact_in_band"])
+        self.assertFalse(result["supported"])
         rows["exact", "vgb", "c", 461, 0]["matched"] = False
         paired, dropped = paired_fidelity(rows)
         result = hypothesis_fidelity(board, rows, paired, dropped, tuning["fidelity_potentials"], 512, "smc16")
