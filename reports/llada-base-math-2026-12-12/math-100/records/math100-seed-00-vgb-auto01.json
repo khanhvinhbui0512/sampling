@@ -1,0 +1,38 @@
+{
+  "profile": "conversationlaws",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "math": 100
+  },
+  "submitted_at_utc": "2026-12-15T17:16:20.265894+00:00",
+  "mode": "evaluate",
+  "seeds": [
+    0
+  ],
+  "methods": [
+    "VGB",
+    "VGB-Momentum"
+  ],
+  "output_dir": "outputs/text/llada-base-math-2026-12-12/math-100-logistic-v2",
+  "verifier_path": {
+    "math": "outputs/text/llada-base-math-2026-12-12/logistic-v2/math-logistic-v2.json"
+  },
+  "batch_size": 8,
+  "question_start": null,
+  "question_end": null,
+  "worker": "evaluate",
+  "attempt_id": "71b2c74fa54d45c7977d4fe169759947",
+  "timeout_minutes": 155,
+  "requested_timeout_minutes": 155,
+  "startup_margin_minutes": 5,
+  "gpu_spent_before_usd": 3.6647053400000003,
+  "monthly_compute_spent_before_usd": 4.34296503,
+  "monthly_credits_left_before_usd": 25.657034969999998,
+  "gpu_ceiling_with_margin_usd": 14.570165030000002,
+  "gpu_hour_rate_usd": 3.39,
+  "container_hour_rate_usd": 3.8352000000000004,
+  "billing_start": "2026-12-01",
+  "timeout_seconds": 9300,
+  "startup_margin_seconds": 300,
+  "call_id": "fc-01M9XB9CP70235WW2DZDE1BP81"
+}

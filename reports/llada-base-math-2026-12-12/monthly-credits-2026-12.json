@@ -1,0 +1,83 @@
+{
+  "checked_at_utc": "2026-12-14T10:40:58+00:00",
+  "billing_cycle": "2026-12",
+  "monthly_starter_credits_usd": 30.0,
+  "rtx_pro_6000_gpu_hour_usd": 3.39,
+  "container_8vcpu_32gib_rtx6000_hour_usd": 4.0244,
+  "total_credits_used_usd": 147.9,
+  "total_credits_left_usd": 152.1,
+  "total_billed_cost_usd": 0.0,
+  "total_active_tasks": 0,
+  "workspaces": [
+    {
+      "profile": "rlwithnam",
+      "credits_used_usd": 5.38,
+      "credits_left_usd": 24.62,
+      "billed_cost_usd": 0.0,
+      "active_tasks": 0
+    },
+    {
+      "profile": "lmc-attention",
+      "credits_used_usd": 13.17,
+      "credits_left_usd": 16.83,
+      "billed_cost_usd": 0.0,
+      "active_tasks": 0
+    },
+    {
+      "profile": "numerical",
+      "credits_used_usd": 14.2,
+      "credits_left_usd": 15.8,
+      "billed_cost_usd": 0.0,
+      "active_tasks": 0
+    },
+    {
+      "profile": "reinforcement",
+      "credits_used_usd": 14.35,
+      "credits_left_usd": 15.65,
+      "billed_cost_usd": 0.0,
+      "active_tasks": 0
+    },
+    {
+      "profile": "lmc-transformer",
+      "credits_used_usd": 14.82,
+      "credits_left_usd": 15.18,
+      "billed_cost_usd": 0.0,
+      "active_tasks": 0
+    },
+    {
+      "profile": "optimization",
+      "credits_used_usd": 14.89,
+      "credits_left_usd": 15.11,
+      "billed_cost_usd": 0.0,
+      "active_tasks": 0
+    },
+    {
+      "profile": "khanhvinhbuilhp",
+      "credits_used_usd": 14.94,
+      "credits_left_usd": 15.06,
+      "billed_cost_usd": 0.0,
+      "active_tasks": 0
+    },
+    {
+      "profile": "curvature",
+      "credits_used_usd": 15.55,
+      "credits_left_usd": 14.45,
+      "billed_cost_usd": 0.0,
+      "active_tasks": 0
+    },
+    {
+      "profile": "teleport",
+      "credits_used_usd": 17.3,
+      "credits_left_usd": 12.7,
+      "billed_cost_usd": 0.0,
+      "active_tasks": 0
+    },
+    {
+      "profile": "khanhvinhbui0512",
+      "credits_used_usd": 23.3,
+      "credits_left_usd": 6.7,
+      "billed_cost_usd": 0.0,
+      "active_tasks": 0
+    }
+  ]
+}

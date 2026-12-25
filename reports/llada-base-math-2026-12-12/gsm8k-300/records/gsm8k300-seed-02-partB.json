@@ -1,0 +1,38 @@
+{
+  "profile": "finetunellm",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "gsm8k": 300
+  },
+  "submitted_at_utc": "2026-12-15T02:47:41.907821+00:00",
+  "mode": "evaluate",
+  "seeds": [
+    2
+  ],
+  "methods": [
+    "VGB",
+    "VGB-Momentum"
+  ],
+  "output_dir": "outputs/text/llada-base-math-2026-12-12/gsm8k-300-logistic-v2",
+  "verifier_path": {
+    "gsm8k": "outputs/text/llada-base-math-2026-12-12/logistic-v2/gsm8k-logistic-v2.json"
+  },
+  "batch_size": 8,
+  "question_start": null,
+  "question_end": null,
+  "worker": "evaluate",
+  "attempt_id": "c969a2c7afd34939af15f8fd8352a427",
+  "timeout_minutes": 150,
+  "requested_timeout_minutes": 150,
+  "startup_margin_minutes": 5,
+  "gpu_spent_before_usd": 11.29435481,
+  "monthly_compute_spent_before_usd": 12.8,
+  "monthly_credits_left_before_usd": 17.2,
+  "gpu_ceiling_with_margin_usd": 22.707600000000003,
+  "gpu_hour_rate_usd": 3.39,
+  "container_hour_rate_usd": 3.8352000000000004,
+  "billing_start": "2026-12-01",
+  "timeout_seconds": 9000,
+  "startup_margin_seconds": 300,
+  "call_id": "fc-01M9VSJVXZXCV5R3RBA8EE856C"
+}

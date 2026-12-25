@@ -1,0 +1,16 @@
+{
+  "method": "RLVR",
+  "model_id": "organization/feedback-checkpoint",
+  "revision": "replace-with-full-checkpoint-git-revision",
+  "base_model_id": "GSAI-ML/LLaDA-8B-Instruct",
+  "base_revision": "08b83a6feb34df1a6011b80c3c00c7563e963b07",
+  "human_preference_data": false,
+  "training_data": "Describe the actual train split and checkpoint provenance here",
+  "reward_definition": "Describe the actual training reward here",
+  "evaluation_reward": "gsm8k_exact_final_answer_v1",
+  "gpu_hours": null,
+  "gpu_cost_usd": null,
+  "source": "Link to the training record or model card for the checkpoint",
+  "verifier_gpu_hours": null,
+  "verifier_gpu_cost_usd": null
+}

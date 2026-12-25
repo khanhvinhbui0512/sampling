@@ -1,0 +1,12 @@
+{
+  "profile": "convexrefomulation",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "math": 100
+  },
+  "submitted_at_utc": "2026-12-15T13:32:39.230210+00:00",
+  "mode": "prepare",
+  "train_verifier": false,
+  "cache_neural_backbone": false,
+  "call_id": "fc-01M9WYFG3MC1R8MRCFXW8N22Y9"
+}

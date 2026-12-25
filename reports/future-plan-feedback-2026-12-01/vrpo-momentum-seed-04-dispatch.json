@@ -1,0 +1,37 @@
+{
+  "app": "sampling-paper-vgb",
+  "profile": "teleport",
+  "call_id": "fc-01M8QPEDWMQ8GTCJYZF1FCMDXE",
+  "mode": "evaluate",
+  "seeds": [
+    4
+  ],
+  "arms": [
+    "Feedback-VGB-Momentum"
+  ],
+  "questions": 300,
+  "output_dir": "outputs/text/future-plan-step2-vrpo-momentum-300x8-2026-12-01/seed-04",
+  "training": {
+    "method": "VRPO",
+    "model_id": "GSAI-ML/LLaDA-1.5",
+    "revision": "84346fd91ba60252d260022201ad6fc5a3468fb2",
+    "base_model_id": "GSAI-ML/LLaDA-8B-Instruct",
+    "base_revision": "08b83a6feb34df1a6011b80c3c00c7563e963b07",
+    "human_preference_data": null,
+    "training_data": "350,000 internally curated preference pairs, including reward-model ranking and some chosen responses replaced with LLM outputs (Appendix D.3). The public description is insufficient to verify GSM8K test overlap.",
+    "reward_definition": "VRPO modifies the DPO preference objective with variance reduction and includes an auxiliary masked diffusion SFT loss. This is preference optimization.",
+    "evaluation_reward": "gsm8k_exact_final_answer_v1",
+    "gpu_hours": 405,
+    "gpu_hardware": "NVIDIA H100",
+    "gpu_cost_usd": null,
+    "source": "https://arxiv.org/html/2505.19223#A4.SS3",
+    "model_card": "https://huggingface.co/GSAI-ML/LLaDA-1.5"
+  },
+  "verifier_path": "outputs/text/paper-vgb/verifier_train.json",
+  "timeout_hours": 1.5,
+  "billing_start_utc": "2026-11-01",
+  "gpu_spent_before_usd": 20.39833243,
+  "gpu_hour_rate_usd": 3.03,
+  "gpu_budget_estimate_with_margin_usd": 27.97333243,
+  "submitted_at_utc": "2026-12-01T02:20:23.321147+00:00"
+}

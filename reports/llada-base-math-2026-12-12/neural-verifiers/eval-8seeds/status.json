@@ -1,0 +1,62 @@
+{
+  "completed_at_utc": "2026-12-14T06:40:45+00:00",
+  "backbone": "Qwen/Qwen2.5-0.5B",
+  "backbone_revision": "060db6499f32faf8b98477b0a26969ef7d8b9987",
+  "total_cost_usd": {
+    "rollouts_576": 15.93,
+    "training_2_verifiers": 1.24,
+    "eval_gsm8k_8seeds": 1.88,
+    "eval_math_8seeds": 5.82,
+    "total": 24.87,
+    "billed_cost": 0.0
+  },
+  "verifiers": {
+    "gsm8k": {
+      "name": "gsm8k-neural-v1",
+      "trained_on_profile": "rlwithnam",
+      "train_call_id": "fc-01M9SBK31QWC4XDXK0YMZKV71T",
+      "rollouts": 384,
+      "rollout_accuracy": 0.7578125,
+      "manifest_sha256": "950f32e88bdf0bc3ba267551246e0d31fe54f0384172611a98a44feab82c416e",
+      "weights_sha256": "a20a7a3563848dcd835cbff73ff6640da6ec99553191103a5cf32ea0ca3b1259",
+      "temperature": 1.4852,
+      "val_accuracy": 0.9213,
+      "val_auroc": 0.96,
+      "val_brier": 0.0627,
+      "val_rollout_auroc": 0.595,
+      "train_seconds": 367.39
+    },
+    "math": {
+      "name": "math-neural-v1",
+      "trained_on_profile": "khanhvinhbui0512",
+      "train_call_id": "fc-01M9SBK323CT2PACV2SFMP97X8",
+      "rollouts": 192,
+      "rollout_accuracy": 0.296875,
+      "manifest_sha256": "7aad8039f0710ad977563d099066e8e43ce85a227cd9182d679a5c170c3958ec",
+      "weights_sha256": "4eb58b4e0e3018fe954e8bcd33c33434268e3edcdd794f059c79497b6a181603",
+      "temperature": 1.5189,
+      "val_accuracy": 0.8228,
+      "val_auroc": 0.9053,
+      "val_brier": 0.1226,
+      "val_rollout_auroc": 0.5959,
+      "val_rollout_pairwise_accuracy": 0.7031,
+      "train_seconds": 661.85
+    }
+  },
+  "evaluations": {
+    "gsm8k:8": {
+      "seeds": [0, 1, 2, 3, 4, 5, 6, 7],
+      "methods": ["VGB", "VGB-Momentum"],
+      "metrics_1024_nfe": "gsm8k8-neural-v1-8seeds-1024nfe.json",
+      "metrics_2048_nfe": "gsm8k8-neural-v1-8seeds-2048nfe.json"
+    },
+    "math:8": {
+      "profile": "khanhvinhbui0512",
+      "call_id": "fc-01M9SFFB6NJ4X25A610YNKVFYE",
+      "seeds": [0, 1, 2, 3, 4, 5, 6, 7],
+      "methods": ["VGB", "VGB-Momentum"],
+      "metrics_2048_nfe": "math8-neural-v1-8seeds-2048nfe.json",
+      "metrics_4096_nfe": "math8-neural-v1-8seeds-4096nfe.json"
+    }
+  }
+}

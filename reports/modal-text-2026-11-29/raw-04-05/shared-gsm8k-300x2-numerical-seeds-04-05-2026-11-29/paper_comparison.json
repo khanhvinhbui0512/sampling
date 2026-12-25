@@ -1,0 +1,73 @@
+{
+  "protocol": "Shared LLaDA-8B-Instruct/GSM8K paper protocol",
+  "questions": 300,
+  "samples_per_question": 2,
+  "seeds": [
+    4,
+    5
+  ],
+  "methods": {
+    "Base": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.7816666666666666,
+          "bootstrap_95": [
+            0.74,
+            0.8216666666666667
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 256.0,
+      "correct_samples": 469,
+      "total_samples": 600
+    },
+    "TLC": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.7283333333333334,
+          "bootstrap_95": [
+            0.685,
+            0.77
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 256.0,
+      "correct_samples": 437,
+      "total_samples": 600
+    },
+    "ReMDM-Loop": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.7966666666666666,
+          "bootstrap_95": [
+            0.7566666666666667,
+            0.8366666666666667
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 512.0,
+      "correct_samples": 478,
+      "total_samples": 600
+    }
+  },
+  "comparisons_vs_base": {
+    "TLC": {
+      "1": {
+        "difference": -0.05333333333333334,
+        "bootstrap_95": [
+          -0.09166666666666666,
+          -0.015
+        ]
+      }
+    },
+    "ReMDM-Loop": {
+      "1": {
+        "difference": 0.015,
+        "bootstrap_95": [
+          -0.016666666666666666,
+          0.04666666666666667
+        ]
+      }
+    }
+  }
+}

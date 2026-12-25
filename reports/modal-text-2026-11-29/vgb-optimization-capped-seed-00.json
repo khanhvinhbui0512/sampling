@@ -1,0 +1,17 @@
+{
+  "profile": "optimization",
+  "app": "sampling-paper-vgb",
+  "call_id": "fc-01M8M8KWGS20WPEEC7NCRM991Z",
+  "mode": "capped",
+  "seeds": [
+    0,
+    1
+  ],
+  "questions": 300,
+  "output_dir": "outputs/text/paper-vgb-300x4",
+  "verifier_path": "outputs/text/paper-vgb/verifier_train.json",
+  "gpu_spent_before_usd": 0.23061663,
+  "gpu_hour_rate_usd": 3.03,
+  "gpu_budget_estimate_with_margin_usd": 24.47061663,
+  "submitted_at_utc": "2026-11-29T18:21:00.001960+00:00"
+}

@@ -1,0 +1,26 @@
+[
+  {
+    "profile": "reinforcement",
+    "cost_usd": 29.37235402,
+    "rate_usd_h": 3.39,
+    "max_evaluate_minutes": 8
+  },
+  {
+    "profile": "optimization",
+    "cost_usd": 29.38562289,
+    "rate_usd_h": 3.39,
+    "max_evaluate_minutes": 7
+  },
+  {
+    "profile": "khanhvinhbui0512",
+    "cost_usd": 29.5706111,
+    "rate_usd_h": 3.39,
+    "max_evaluate_minutes": 4
+  },
+  {
+    "profile": "teleport",
+    "cost_usd": 29.67911454,
+    "rate_usd_h": 3.39,
+    "max_evaluate_minutes": 2
+  }
+]

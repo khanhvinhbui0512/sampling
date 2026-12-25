@@ -1,0 +1,91 @@
+{
+  "protocol": "llada-8b-base-paired-math-v1",
+  "model": "GSAI-ML/LLaDA-8B-Base",
+  "revision": "0f2787f2d87eac5eed8a087d5ecd24277e6255b2",
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "benchmarks": {
+    "math": {
+      "questions": 8,
+      "nfe_budget_per_question": 2048,
+      "methods": {
+        "VGB": {
+          "pass_at_k": {
+            "1": 0.25,
+            "2": 0.3348214285714286,
+            "4": 0.4267857142857143,
+            "5": 0.45089285714285715,
+            "8": 0.5
+          },
+          "correct": 16,
+          "samples": 64,
+          "parse_rate": 0.671875,
+          "missing_answer": 20,
+          "unparseable_answer": 1,
+          "incorrect_parsed_answer": 27,
+          "correct_draws_by_question": {
+            "math-361": 0,
+            "math-73": 1,
+            "math-374": 8,
+            "math-155": 4,
+            "math-104": 0,
+            "math-394": 0,
+            "math-377": 3,
+            "math-124": 0
+          },
+          "mean_distinct_correct_reasonings_per_question": 1.75,
+          "nfe_per_sample": 512,
+          "total_model_nfe": 32768,
+          "verifier_calls": 46044,
+          "seconds": 2580.322402802997,
+          "budget_matched": {
+            "samples": 4,
+            "pass_rate": 0.4267857142857143
+          }
+        },
+        "VGB-Momentum": {
+          "pass_at_k": {
+            "1": 0.296875,
+            "2": 0.40625,
+            "4": 0.5267857142857143,
+            "5": 0.5625,
+            "8": 0.625
+          },
+          "correct": 19,
+          "samples": 64,
+          "parse_rate": 0.875,
+          "missing_answer": 8,
+          "unparseable_answer": 0,
+          "incorrect_parsed_answer": 37,
+          "correct_draws_by_question": {
+            "math-361": 0,
+            "math-73": 2,
+            "math-374": 8,
+            "math-155": 3,
+            "math-104": 0,
+            "math-394": 0,
+            "math-377": 1,
+            "math-124": 5
+          },
+          "mean_distinct_correct_reasonings_per_question": 2.0,
+          "nfe_per_sample": 512,
+          "total_model_nfe": 32768,
+          "verifier_calls": 41673,
+          "seconds": 2563.064520807,
+          "budget_matched": {
+            "samples": 4,
+            "pass_rate": 0.5267857142857143
+          }
+        }
+      }
+    }
+  }
+}

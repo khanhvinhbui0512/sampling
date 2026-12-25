@@ -1,0 +1,101 @@
+{
+  "questions": 300,
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "model_nfe_per_question": 2048,
+  "methods": {
+    "Base": {
+      "k": 8,
+      "model_nfe_per_sample": 256,
+      "rate": 0.9366666666666666,
+      "bootstrap_95": [
+        0.91,
+        0.9633333333333334
+      ],
+      "mean_verifier_calls_per_question": 0.0,
+      "mean_sample_seconds_sum_per_question": 72.00084513266881
+    },
+    "TLC": {
+      "k": 8,
+      "model_nfe_per_sample": 256,
+      "rate": 0.9566666666666667,
+      "bootstrap_95": [
+        0.9333333333333333,
+        0.9766666666666667
+      ],
+      "mean_verifier_calls_per_question": 0.0,
+      "mean_sample_seconds_sum_per_question": 71.93258459011713
+    },
+    "ReMDM-Loop": {
+      "k": 4,
+      "model_nfe_per_sample": 512,
+      "rate": 0.9142380952380953,
+      "bootstrap_95": [
+        0.8852380952380952,
+        0.9406666666666667
+      ],
+      "mean_verifier_calls_per_question": 0.0,
+      "mean_sample_seconds_sum_per_question": 68.96908140869833
+    },
+    "VGB": {
+      "k": 8,
+      "model_nfe_per_sample": 256,
+      "rate": 0.9633333333333334,
+      "bootstrap_95": [
+        0.94,
+        0.9833333333333333
+      ],
+      "mean_verifier_calls_per_question": 2757.54,
+      "mean_sample_seconds_sum_per_question": 73.88587092603673
+    },
+    "VGB-Momentum": {
+      "k": 8,
+      "model_nfe_per_sample": 256,
+      "rate": 0.9633333333333334,
+      "bootstrap_95": [
+        0.94,
+        0.9833333333333333
+      ],
+      "mean_verifier_calls_per_question": 2301.2766666666666,
+      "mean_sample_seconds_sum_per_question": 73.73548994519668
+    }
+  },
+  "comparisons_vs_base": {
+    "TLC": {
+      "difference": 0.02,
+      "bootstrap_95": [
+        -0.0033333333333333335,
+        0.043333333333333335
+      ]
+    },
+    "ReMDM-Loop": {
+      "difference": -0.022428571428571423,
+      "bootstrap_95": [
+        -0.043809523809523805,
+        -0.0019523809523809448
+      ]
+    },
+    "VGB": {
+      "difference": 0.02666666666666667,
+      "bootstrap_95": [
+        0.0033333333333333335,
+        0.05
+      ]
+    },
+    "VGB-Momentum": {
+      "difference": 0.02666666666666667,
+      "bootstrap_95": [
+        0.006666666666666667,
+        0.05
+      ]
+    }
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "checked_at_utc": "2026-12-01T04:47:01.532730+00:00",
+  "billing_start_utc": "2026-11-01",
+  "billing_kind": "GPU resource charges, workspace-wide",
+  "gpu_delta_since_dispatch_usd": 18.532401789999994,
+  "workspaces": [
+    {
+      "seeds": [
+        0
+      ],
+      "profile": "optimization",
+      "gpu_billed_total_usd": 23.08861575,
+      "gpu_before_dispatch_usd": 21.76551573,
+      "gpu_delta_since_dispatch_usd": 1.3231000199999983
+    },
+    {
+      "seeds": [
+        1
+      ],
+      "profile": "lmc-attention",
+      "gpu_billed_total_usd": 23.57004451,
+      "gpu_before_dispatch_usd": 21.1241612,
+      "gpu_delta_since_dispatch_usd": 2.4458833099999993
+    },
+    {
+      "seeds": [
+        2
+      ],
+      "profile": "curvature",
+      "gpu_billed_total_usd": 23.67611096,
+      "gpu_before_dispatch_usd": 21.23022753,
+      "gpu_delta_since_dispatch_usd": 2.4458834299999985
+    },
+    {
+      "seeds": [
+        3
+      ],
+      "profile": "lmc-transformer",
+      "gpu_billed_total_usd": 24.405157560000003,
+      "gpu_before_dispatch_usd": 21.98452393,
+      "gpu_delta_since_dispatch_usd": 2.420633630000001
+    },
+    {
+      "seeds": [
+        4
+      ],
+      "profile": "teleport",
+      "gpu_billed_total_usd": 22.864598870000002,
+      "gpu_before_dispatch_usd": 20.39833243,
+      "gpu_delta_since_dispatch_usd": 2.466266440000002
+    },
+    {
+      "seeds": [
+        5
+      ],
+      "profile": "khanhvinhbui0512",
+      "gpu_billed_total_usd": 22.87294463,
+      "gpu_before_dispatch_usd": 20.41714955,
+      "gpu_delta_since_dispatch_usd": 2.455795079999998
+    },
+    {
+      "seeds": [
+        6
+      ],
+      "profile": "reinforcement",
+      "gpu_billed_total_usd": 20.469180989999998,
+      "gpu_before_dispatch_usd": 17.9626851,
+      "gpu_delta_since_dispatch_usd": 2.5064958899999965
+    },
+    {
+      "seeds": [
+        7
+      ],
+      "profile": "numerical",
+      "gpu_billed_total_usd": 20.565871440000002,
+      "gpu_before_dispatch_usd": 18.09752745,
+      "gpu_delta_since_dispatch_usd": 2.468343990000001
+    }
+  ]
+}

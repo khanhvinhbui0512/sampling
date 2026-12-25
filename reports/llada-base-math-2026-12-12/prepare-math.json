@@ -1,0 +1,11 @@
+{
+  "profile": "lmc-attention",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "math": 8
+  },
+  "submitted_at_utc": "2026-12-12T06:09:20.375936+00:00",
+  "mode": "prepare",
+  "train_verifier": false,
+  "call_id": "fc-01M9MDXK4GYJA9SZATW3BH96NT"
+}

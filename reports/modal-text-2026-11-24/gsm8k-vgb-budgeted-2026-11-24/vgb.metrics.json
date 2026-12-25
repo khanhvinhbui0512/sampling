@@ -1,0 +1,25 @@
+{
+  "problems": 8,
+  "samples": 32,
+  "samples_per_problem": 4,
+  "pass_at_1": 0.5,
+  "pass_at_k": 0.625,
+  "valid_outputs": 16,
+  "distinct_valid_reasonings": 15,
+  "distinct_valid_reasonings_per_problem": 1.875,
+  "unique_valid_fraction": 0.9375,
+  "cost": {
+    "sampler_nfe": 1024,
+    "verifier_model_nfe": 4936,
+    "verifier_rollouts": 617,
+    "exact_checks": 649,
+    "total_model_nfe": 5960
+  },
+  "model_nfe_per_output": 186.25,
+  "method": "VGB",
+  "checkpoint": "GSAI-ML/LLaDA-8B-Instruct",
+  "seed": 42,
+  "sampling_seconds": 160.662164662,
+  "verifier_access": "ground_truth_answer",
+  "sampler_step_cap": 32
+}

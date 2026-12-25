@@ -1,0 +1,12 @@
+{
+  "profile": "finetunellm",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "gsm8k": 300
+  },
+  "submitted_at_utc": "2026-12-14T15:14:50.939528+00:00",
+  "mode": "prepare",
+  "train_verifier": false,
+  "cache_neural_backbone": false,
+  "call_id": "fc-01M9THXWQQ39BDRWKY16HZ1TNG"
+}

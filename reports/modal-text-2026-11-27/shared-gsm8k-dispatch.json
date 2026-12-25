@@ -1,0 +1,210 @@
+{
+  "configuration": {
+    "profile": "rlwithnam",
+    "app": "sampling-paper-two-temperatures",
+    "questions": 300,
+    "samples": 64,
+    "seeds_per_job": 4,
+    "batch_size": 8,
+    "methods": [
+      "Base",
+      "TLC",
+      "ReMDM-Loop"
+    ],
+    "output_dir": "outputs/text/shared-gsm8k-300x64-rlwithnam-2026-11-27"
+  },
+  "calls": {
+    "Base:00-03": {
+      "call_id": "fc-01M8CR5ED23709YBW87C33DYFF",
+      "submitted_at_utc": "2026-11-26T20:18:47.185786+00:00"
+    },
+    "Base:04-07": {
+      "call_id": "fc-01M8CR5EQ04S457R8FWW8XBAS4",
+      "submitted_at_utc": "2026-11-26T20:18:47.499214+00:00"
+    },
+    "Base:08-11": {
+      "call_id": "fc-01M8CR5F0SM2ZB1J6TAMKCEM3G",
+      "submitted_at_utc": "2026-11-26T20:18:47.801712+00:00"
+    },
+    "Base:12-15": {
+      "call_id": "fc-01M8CR5FA73NBSFD600407NT5F",
+      "submitted_at_utc": "2026-11-26T20:18:48.115272+00:00"
+    },
+    "Base:16-19": {
+      "call_id": "fc-01M8CR5FM4WVW9SA8DF7VQY300",
+      "submitted_at_utc": "2026-11-26T20:18:48.423229+00:00"
+    },
+    "Base:20-23": {
+      "call_id": "fc-01M8CR5FXNKV7YF3EFRQQJ1EE3",
+      "submitted_at_utc": "2026-11-26T20:18:48.722084+00:00"
+    },
+    "Base:24-27": {
+      "call_id": "fc-01M8CR5G7NVFVQHCH50PBXQM5C",
+      "submitted_at_utc": "2026-11-26T20:18:49.052854+00:00"
+    },
+    "Base:28-31": {
+      "call_id": "fc-01M8CR5GH9RH31H8NM97KA9NX9",
+      "submitted_at_utc": "2026-11-26T20:18:49.354518+00:00"
+    },
+    "Base:32-35": {
+      "call_id": "fc-01M8CR5GV1B4G0354ABZGKTEFG",
+      "submitted_at_utc": "2026-11-26T20:18:49.668557+00:00"
+    },
+    "Base:36-39": {
+      "call_id": "fc-01M8CR5H4R42PA6QVWJDEH1J8W",
+      "submitted_at_utc": "2026-11-26T20:18:49.976050+00:00"
+    },
+    "Base:40-43": {
+      "call_id": "fc-01M8CR5HEBDV9CVQ8CMZBZ7W1Z",
+      "submitted_at_utc": "2026-11-26T20:18:50.277026+00:00"
+    },
+    "Base:44-47": {
+      "call_id": "fc-01M8CR5HQJWRN0X90FXXJS4876",
+      "submitted_at_utc": "2026-11-26T20:18:50.571537+00:00"
+    },
+    "Base:48-51": {
+      "call_id": "fc-01M8CR5J55N1BJQ0YZCPAEYH2J",
+      "submitted_at_utc": "2026-11-26T20:18:51.010195+00:00"
+    },
+    "Base:52-55": {
+      "call_id": "fc-01M8CR5JEE2MPKMM267V9B38TR",
+      "submitted_at_utc": "2026-11-26T20:18:51.318787+00:00"
+    },
+    "Base:56-59": {
+      "call_id": "fc-01M8CR5JR7S2DPM9FC1WEG9DF6",
+      "submitted_at_utc": "2026-11-26T20:18:51.625440+00:00"
+    },
+    "Base:60-63": {
+      "call_id": "fc-01M8CR5K1N4CGZS7NRKRFZ84D7",
+      "submitted_at_utc": "2026-11-26T20:18:51.924238+00:00"
+    },
+    "TLC:00-03": {
+      "call_id": "fc-01M8CR5KB3SCFQEAPRJ04JCDGJ",
+      "submitted_at_utc": "2026-11-26T20:18:52.229061+00:00"
+    },
+    "TLC:04-07": {
+      "call_id": "fc-01M8CR5KMM12VQ42J37DZ0GT4G",
+      "submitted_at_utc": "2026-11-26T20:18:52.525753+00:00"
+    },
+    "TLC:08-11": {
+      "call_id": "fc-01M8CR5KXWAVG0M3BMY60KPMS2",
+      "submitted_at_utc": "2026-11-26T20:18:52.824025+00:00"
+    },
+    "TLC:12-15": {
+      "call_id": "fc-01M8CR5M76NYEZ60WVG6G2B8BA",
+      "submitted_at_utc": "2026-11-26T20:18:53.123010+00:00"
+    },
+    "TLC:16-19": {
+      "call_id": "fc-01M8CR5MGHN3Q57D5V7KJMS3TY",
+      "submitted_at_utc": "2026-11-26T20:18:53.423415+00:00"
+    },
+    "TLC:20-23": {
+      "call_id": "fc-01M8CR5MT24MQFT6Z1PWH0XJ0E",
+      "submitted_at_utc": "2026-11-26T20:18:53.726420+00:00"
+    },
+    "TLC:24-27": {
+      "call_id": "fc-01M8CR5N3EBF4M7R4526VJYNP3",
+      "submitted_at_utc": "2026-11-26T20:18:54.032682+00:00"
+    },
+    "TLC:28-31": {
+      "call_id": "fc-01M8CR5NCXXWKRHGVD49GHTQJ7",
+      "submitted_at_utc": "2026-11-26T20:18:54.332023+00:00"
+    },
+    "TLC:32-35": {
+      "call_id": "fc-01M8CR5NPDV06PECTH69YYV9ZS",
+      "submitted_at_utc": "2026-11-26T20:18:54.639352+00:00"
+    },
+    "TLC:36-39": {
+      "call_id": "fc-01M8CR5P4PDBQEY2YZP7XY853T",
+      "submitted_at_utc": "2026-11-26T20:18:55.093385+00:00"
+    },
+    "TLC:40-43": {
+      "call_id": "fc-01M8CR5PDYC1MW74A5YA2KPNTA",
+      "submitted_at_utc": "2026-11-26T20:18:55.392863+00:00"
+    },
+    "TLC:44-47": {
+      "call_id": "fc-01M8CR5PQFCMQTNTHM41KS9Z9C",
+      "submitted_at_utc": "2026-11-26T20:18:55.696691+00:00"
+    },
+    "TLC:48-51": {
+      "call_id": "fc-01M8CR5Q110VEC583XQGD2ZKKD",
+      "submitted_at_utc": "2026-11-26T20:18:56.004002+00:00"
+    },
+    "TLC:52-55": {
+      "call_id": "fc-01M8CR5QAJ851S6ARF5BYCBS3X",
+      "submitted_at_utc": "2026-11-26T20:18:56.301609+00:00"
+    },
+    "TLC:56-59": {
+      "call_id": "fc-01M8CR5QKSQJJG0GVADDSQC1ZV",
+      "submitted_at_utc": "2026-11-26T20:18:56.599793+00:00"
+    },
+    "TLC:60-63": {
+      "call_id": "fc-01M8CR5R2TJ08HEMSZ6BTFSTXR",
+      "submitted_at_utc": "2026-11-26T20:18:57.081131+00:00"
+    },
+    "ReMDM-Loop:00-03": {
+      "call_id": "fc-01M8CR5RC5PWY94Q9W3CEF661J",
+      "submitted_at_utc": "2026-11-26T20:18:57.380540+00:00"
+    },
+    "ReMDM-Loop:04-07": {
+      "call_id": "fc-01M8CR5RNMZ0MEZ1RGCF7TXMVS",
+      "submitted_at_utc": "2026-11-26T20:18:57.679602+00:00"
+    },
+    "ReMDM-Loop:08-11": {
+      "call_id": "fc-01M8CR5RZ0RYJ2G8VW5EPV7KWD",
+      "submitted_at_utc": "2026-11-26T20:18:57.993479+00:00"
+    },
+    "ReMDM-Loop:12-15": {
+      "call_id": "fc-01M8CR5S8WJGH1S0G9TER0PFDN",
+      "submitted_at_utc": "2026-11-26T20:18:58.300496+00:00"
+    },
+    "ReMDM-Loop:16-19": {
+      "call_id": "fc-01M8CR5SJEA3H5WJ430VXZR3RE",
+      "submitted_at_utc": "2026-11-26T20:18:58.607807+00:00"
+    },
+    "ReMDM-Loop:20-23": {
+      "call_id": "fc-01M8CR5T0SJZMBZ1QAPR0PSVHA",
+      "submitted_at_utc": "2026-11-26T20:18:59.064815+00:00"
+    },
+    "ReMDM-Loop:24-27": {
+      "call_id": "fc-01M8CR5TA6YVJ2MJS71NMF6EMK",
+      "submitted_at_utc": "2026-11-26T20:18:59.358310+00:00"
+    },
+    "ReMDM-Loop:28-31": {
+      "call_id": "fc-01M8CR5TKC05F7W4SHQSXBNCJV",
+      "submitted_at_utc": "2026-11-26T20:18:59.656167+00:00"
+    },
+    "ReMDM-Loop:32-35": {
+      "call_id": "fc-01M8CR5TWT92VQ3AAHAGPWCDHC",
+      "submitted_at_utc": "2026-11-26T20:18:59.959606+00:00"
+    },
+    "ReMDM-Loop:36-39": {
+      "call_id": "fc-01M8CR5V663VR466X82WWR5A1J",
+      "submitted_at_utc": "2026-11-26T20:19:00.264922+00:00"
+    },
+    "ReMDM-Loop:40-43": {
+      "call_id": "fc-01M8CR5VFR909Q264TJDCJ8M0E",
+      "submitted_at_utc": "2026-11-26T20:19:00.572393+00:00"
+    },
+    "ReMDM-Loop:44-47": {
+      "call_id": "fc-01M8CR5VYQC68RZJ419HXVF6ZJ",
+      "submitted_at_utc": "2026-11-26T20:19:01.052666+00:00"
+    },
+    "ReMDM-Loop:48-51": {
+      "call_id": "fc-01M8CR5W898MX03W9NFFD5TV43",
+      "submitted_at_utc": "2026-11-26T20:19:01.349194+00:00"
+    },
+    "ReMDM-Loop:52-55": {
+      "call_id": "fc-01M8CR5WHK1N3AR9RAJ1N8BRK3",
+      "submitted_at_utc": "2026-11-26T20:19:01.656657+00:00"
+    },
+    "ReMDM-Loop:56-59": {
+      "call_id": "fc-01M8CR5WV5VVJ4F8J82C413JC7",
+      "submitted_at_utc": "2026-11-26T20:19:01.956462+00:00"
+    },
+    "ReMDM-Loop:60-63": {
+      "call_id": "fc-01M8CR5X4KYRVF12HJJ4DMZGD8",
+      "submitted_at_utc": "2026-11-26T20:19:02.259627+00:00"
+    }
+  }
+}

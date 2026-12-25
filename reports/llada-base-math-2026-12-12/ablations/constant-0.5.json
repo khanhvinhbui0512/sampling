@@ -1,0 +1,5 @@
+{
+  "kind": "constant_verifier_v1",
+  "score": 0.5,
+  "description": "Constant 0.5 score ablation matching VGB-Momentum-Constant protocol on LLaDA-8B-Instruct."
+}

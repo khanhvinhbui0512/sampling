@@ -1,0 +1,412 @@
+{
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "questions": 300,
+  "time_definition": "Sum of per-generation wall_time fields; each field is measured batch duration divided by batch size. GPU acquisition, setup and volume commits are outside this sum.",
+  "source_summary": "combined-seeds-00-07.json",
+  "methods": {
+    "Base": {
+      "samples": 2400,
+      "model_nfe_per_sample": 256,
+      "model_nfe_total": 614400,
+      "verifier_calls_total": 0,
+      "verifier_model_nfe_total": 0,
+      "mean_verifier_calls_per_sample": 0.0,
+      "measured_generation_seconds_total": 21600.253539800644,
+      "measured_generation_hours_total": 6.0000704277224015,
+      "mean_seconds_per_sample": 9.000105641583602,
+      "median_seconds_per_sample": 9.053429380059242,
+      "mean_generation_minutes_per_seed": 45.00052820791801,
+      "by_seed": [
+        {
+          "seed": 0,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 2703.272871017456,
+          "mean_seconds_per_sample": 9.010909570058187
+        },
+        {
+          "seed": 1,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 2688.4317343235016,
+          "mean_seconds_per_sample": 8.961439114411672
+        },
+        {
+          "seed": 2,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 2704.737503051758,
+          "mean_seconds_per_sample": 9.015791676839193
+        },
+        {
+          "seed": 3,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 2688.0664496421814,
+          "mean_seconds_per_sample": 8.960221498807272
+        },
+        {
+          "seed": 4,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 2718.720512866974,
+          "mean_seconds_per_sample": 9.06240170955658
+        },
+        {
+          "seed": 5,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 2705.3412499427795,
+          "mean_seconds_per_sample": 9.017804166475932
+        },
+        {
+          "seed": 6,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 2710.8142857551575,
+          "mean_seconds_per_sample": 9.036047619183858
+        },
+        {
+          "seed": 7,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 2680.868933200836,
+          "mean_seconds_per_sample": 8.93622977733612
+        }
+      ]
+    },
+    "TLC": {
+      "samples": 2400,
+      "model_nfe_per_sample": 256,
+      "model_nfe_total": 614400,
+      "verifier_calls_total": 0,
+      "verifier_model_nfe_total": 0,
+      "mean_verifier_calls_per_sample": 0.0,
+      "measured_generation_seconds_total": 21579.77537703514,
+      "measured_generation_hours_total": 5.994382049176428,
+      "mean_seconds_per_sample": 8.991573073764641,
+      "median_seconds_per_sample": 9.055863544344902,
+      "mean_generation_minutes_per_seed": 44.957865368823214,
+      "by_seed": [
+        {
+          "seed": 0,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 2699.9906945228577,
+          "mean_seconds_per_sample": 8.999968981742859
+        },
+        {
+          "seed": 1,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 2690.484951734543,
+          "mean_seconds_per_sample": 8.968283172448476
+        },
+        {
+          "seed": 2,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 2706.7157311439514,
+          "mean_seconds_per_sample": 9.022385770479838
+        },
+        {
+          "seed": 3,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 2689.541802406311,
+          "mean_seconds_per_sample": 8.96513934135437
+        },
+        {
+          "seed": 4,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 2710.6611433029175,
+          "mean_seconds_per_sample": 9.035537144343058
+        },
+        {
+          "seed": 5,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 2700.356835126877,
+          "mean_seconds_per_sample": 9.001189450422922
+        },
+        {
+          "seed": 6,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 2701.9996240139008,
+          "mean_seconds_per_sample": 9.00666541337967
+        },
+        {
+          "seed": 7,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 2680.024594783783,
+          "mean_seconds_per_sample": 8.933415315945943
+        }
+      ]
+    },
+    "ReMDM-Loop": {
+      "samples": 2400,
+      "model_nfe_per_sample": 512,
+      "model_nfe_total": 1228800,
+      "verifier_calls_total": 0,
+      "verifier_model_nfe_total": 0,
+      "mean_verifier_calls_per_sample": 0.0,
+      "measured_generation_seconds_total": 41381.44884521901,
+      "measured_generation_hours_total": 11.494846901449726,
+      "mean_seconds_per_sample": 17.24227035217459,
+      "median_seconds_per_sample": 17.417404573749877,
+      "mean_generation_minutes_per_seed": 86.21135176087294,
+      "by_seed": [
+        {
+          "seed": 0,
+          "samples": 300,
+          "model_nfe": 153600,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 5166.242538505005,
+          "mean_seconds_per_sample": 17.220808461683347
+        },
+        {
+          "seed": 1,
+          "samples": 300,
+          "model_nfe": 153600,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 5162.88386307301,
+          "mean_seconds_per_sample": 17.209612876910032
+        },
+        {
+          "seed": 2,
+          "samples": 300,
+          "model_nfe": 153600,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 5174.831994288994,
+          "mean_seconds_per_sample": 17.249439980963313
+        },
+        {
+          "seed": 3,
+          "samples": 300,
+          "model_nfe": 153600,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 5171.443068864002,
+          "mean_seconds_per_sample": 17.23814356288001
+        },
+        {
+          "seed": 4,
+          "samples": 300,
+          "model_nfe": 153600,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 5201.529802338997,
+          "mean_seconds_per_sample": 17.338432674463323
+        },
+        {
+          "seed": 5,
+          "samples": 300,
+          "model_nfe": 153600,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 5187.542607080992,
+          "mean_seconds_per_sample": 17.291808690269974
+        },
+        {
+          "seed": 6,
+          "samples": 300,
+          "model_nfe": 153600,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 5164.900252531004,
+          "mean_seconds_per_sample": 17.21633417510335
+        },
+        {
+          "seed": 7,
+          "samples": 300,
+          "model_nfe": 153600,
+          "verifier_calls": 0,
+          "measured_generation_seconds": 5152.074718537007,
+          "mean_seconds_per_sample": 17.173582395123358
+        }
+      ]
+    },
+    "VGB": {
+      "samples": 2400,
+      "model_nfe_per_sample": 256,
+      "model_nfe_total": 614400,
+      "verifier_calls_total": 827262,
+      "verifier_model_nfe_total": 0,
+      "mean_verifier_calls_per_sample": 344.6925,
+      "measured_generation_seconds_total": 22165.761277811,
+      "measured_generation_hours_total": 6.1571559105030556,
+      "mean_seconds_per_sample": 9.235733865754584,
+      "median_seconds_per_sample": 9.306889947125,
+      "mean_generation_minutes_per_seed": 46.17866932877292,
+      "by_seed": [
+        {
+          "seed": 0,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 103331,
+          "measured_generation_seconds": 2787.363305358001,
+          "mean_seconds_per_sample": 9.291211017860004
+        },
+        {
+          "seed": 1,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 103226,
+          "measured_generation_seconds": 2770.2506142599977,
+          "mean_seconds_per_sample": 9.234168714199992
+        },
+        {
+          "seed": 2,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 103499,
+          "measured_generation_seconds": 2778.0152687130017,
+          "mean_seconds_per_sample": 9.260050895710005
+        },
+        {
+          "seed": 3,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 103108,
+          "measured_generation_seconds": 2763.2199491570022,
+          "mean_seconds_per_sample": 9.210733163856673
+        },
+        {
+          "seed": 4,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 103651,
+          "measured_generation_seconds": 2764.242038931002,
+          "mean_seconds_per_sample": 9.214140129770007
+        },
+        {
+          "seed": 5,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 103581,
+          "measured_generation_seconds": 2777.6933699690007,
+          "mean_seconds_per_sample": 9.258977899896669
+        },
+        {
+          "seed": 6,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 103373,
+          "measured_generation_seconds": 2763.0299147959986,
+          "mean_seconds_per_sample": 9.210099715986662
+        },
+        {
+          "seed": 7,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 103493,
+          "measured_generation_seconds": 2761.946816626996,
+          "mean_seconds_per_sample": 9.206489388756655
+        }
+      ]
+    },
+    "VGB-Momentum": {
+      "samples": 2400,
+      "model_nfe_per_sample": 256,
+      "model_nfe_total": 614400,
+      "verifier_calls_total": 690383,
+      "verifier_model_nfe_total": 0,
+      "mean_verifier_calls_per_sample": 287.65958333333333,
+      "measured_generation_seconds_total": 22120.646983559,
+      "measured_generation_hours_total": 6.144624162099722,
+      "mean_seconds_per_sample": 9.216936243149584,
+      "median_seconds_per_sample": 9.278903950625015,
+      "mean_generation_minutes_per_seed": 46.08468121574791,
+      "by_seed": [
+        {
+          "seed": 0,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 86168,
+          "measured_generation_seconds": 2786.880737241,
+          "mean_seconds_per_sample": 9.28960245747
+        },
+        {
+          "seed": 1,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 86491,
+          "measured_generation_seconds": 2773.8644942219994,
+          "mean_seconds_per_sample": 9.246214980739998
+        },
+        {
+          "seed": 2,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 86057,
+          "measured_generation_seconds": 2771.459028579997,
+          "mean_seconds_per_sample": 9.238196761933322
+        },
+        {
+          "seed": 3,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 85836,
+          "measured_generation_seconds": 2768.7594575940057,
+          "mean_seconds_per_sample": 9.22919819198002
+        },
+        {
+          "seed": 4,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 86144,
+          "measured_generation_seconds": 2762.8720783679983,
+          "mean_seconds_per_sample": 9.209573594559995
+        },
+        {
+          "seed": 5,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 86538,
+          "measured_generation_seconds": 2760.2420072099994,
+          "mean_seconds_per_sample": 9.200806690699997
+        },
+        {
+          "seed": 6,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 86479,
+          "measured_generation_seconds": 2747.3932518109978,
+          "mean_seconds_per_sample": 9.157977506036659
+        },
+        {
+          "seed": 7,
+          "samples": 300,
+          "model_nfe": 76800,
+          "verifier_calls": 86670,
+          "measured_generation_seconds": 2749.1759285330036,
+          "mean_seconds_per_sample": 9.163919761776679
+        }
+      ]
+    }
+  }
+}

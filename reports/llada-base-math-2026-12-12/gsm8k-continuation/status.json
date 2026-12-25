@@ -1,0 +1,69 @@
+{
+  "checked_at_utc": "2026-12-12T17:10:36.113565+00:00",
+  "workspaces": {
+    "khanhvinhbui0512": {
+      "status": "complete",
+      "seed": 3,
+      "completed_methods": [
+        "VGB",
+        "VGB-Momentum"
+      ],
+      "worker_status": "complete",
+      "remote_result": {
+        "completed": [
+          "gsm8k/VGB/seed-03.json",
+          "gsm8k/VGB-Momentum/seed-03.json"
+        ]
+      }
+    },
+    "optimization": {
+      "status": "complete",
+      "seed": 3,
+      "completed_methods": [
+        "Base",
+        "TLC",
+        "ReMDM-Loop"
+      ],
+      "worker_status": "complete",
+      "remote_result": {
+        "completed": [
+          "gsm8k/Base/seed-03.json",
+          "gsm8k/TLC/seed-03.json",
+          "gsm8k/ReMDM-Loop/seed-03.json"
+        ]
+      }
+    },
+    "reinforcement": {
+      "status": "complete",
+      "seed": 2,
+      "completed_methods": [
+        "Base",
+        "ReMDM-Loop",
+        "VGB",
+        "VGB-Momentum"
+      ],
+      "worker_status": "complete",
+      "remote_result": {
+        "completed": [
+          "gsm8k/Base/seed-02.json",
+          "gsm8k/ReMDM-Loop/seed-02.json",
+          "gsm8k/VGB/seed-02.json",
+          "gsm8k/VGB-Momentum/seed-02.json"
+        ]
+      }
+    },
+    "teleport": {
+      "status": "complete",
+      "seed": 2,
+      "completed_methods": [
+        "TLC"
+      ],
+      "worker_status": "complete",
+      "remote_result": {
+        "completed": [
+          "gsm8k/TLC/seed-02.json"
+        ]
+      }
+    }
+  }
+}

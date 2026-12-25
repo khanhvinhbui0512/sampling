@@ -1,0 +1,35 @@
+{
+  "profile": "aopssearch1",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "math": 100
+  },
+  "submitted_at_utc": "2026-12-15T18:58:57.354249+00:00",
+  "mode": "evaluate",
+  "seeds": [
+    1
+  ],
+  "methods": [
+    "ReMDM-Loop"
+  ],
+  "output_dir": "outputs/text/llada-base-math-2026-12-12/math-100-logistic-v2",
+  "verifier_path": null,
+  "batch_size": 8,
+  "question_start": null,
+  "question_end": null,
+  "worker": "evaluate",
+  "attempt_id": "c5b0c65c3bb14e6d8b6abd3d9be1fcf1",
+  "timeout_minutes": 160,
+  "requested_timeout_minutes": 160,
+  "startup_margin_minutes": 5,
+  "gpu_spent_before_usd": 8.27470542,
+  "monthly_compute_spent_before_usd": 9.5,
+  "monthly_credits_left_before_usd": 20.5,
+  "gpu_ceiling_with_margin_usd": 20.0468,
+  "gpu_hour_rate_usd": 3.39,
+  "container_hour_rate_usd": 3.8352000000000004,
+  "billing_start": "2026-12-01",
+  "timeout_seconds": 9600,
+  "startup_margin_seconds": 300,
+  "call_id": "fc-01M9XH58HQHRRK2A10HJVVSZ0N"
+}

@@ -1,0 +1,79 @@
+{
+  "kind": "qwen25_neural_process_verifier_v1",
+  "dataset": "gsm8k",
+  "backbone": "Qwen/Qwen2.5-0.5B",
+  "backbone_revision": "060db6499f32faf8b98477b0a26969ef7d8b9987",
+  "weights_file": "weights.pt",
+  "weights_sha256": "a20a7a3563848dcd835cbff73ff6640da6ec99553191103a5cf32ea0ca3b1259",
+  "temperature": 1.4852,
+  "best_epoch": 2,
+  "max_length": 768,
+  "llada_model": "GSAI-ML/LLaDA-8B-Base",
+  "llada_revision": "0f2787f2d87eac5eed8a087d5ecd24277e6255b2",
+  "llada_tokenizer_vocab_sha256": "6ce68257103fee7554edc0ad47ed307818144f72c4226b0dc46239de57254d60",
+  "hyperparameters": {
+    "max_questions": 2500,
+    "epochs": 2,
+    "lr": 2e-05,
+    "batch_size": 32,
+    "grad_accum": 2,
+    "seed": 42
+  },
+  "data_provenance": {
+    "dataset": "openai/gsm8k",
+    "dataset_revision": "740312add88f781978c0658806c59bc2815b9866",
+    "split": "train",
+    "test_excluded_sources": [
+      "openai/gsm8k:test@740312add88f781978c0658806c59bc2815b9866"
+    ],
+    "raw_train_count": 7473,
+    "test_overlap_dropped": 0,
+    "filtered_train_count": 7473,
+    "zero_test_overlap_verified": true,
+    "order_seed": 12345,
+    "model_revision": "0f2787f2d87eac5eed8a087d5ecd24277e6255b2",
+    "on_policy_llada_rollouts": true,
+    "process_corruptions": true
+  },
+  "data_stats": {
+    "total_questions": 2500,
+    "train_questions": 2240,
+    "val_questions": 260,
+    "train_records": 20064,
+    "val_records": 2490,
+    "rollout_count": 384,
+    "rollout_correct": 291,
+    "rollout_incorrect": 93,
+    "train_rollout_records": 2476,
+    "val_rollout_records": 436
+  },
+  "validation_uncalibrated": {
+    "records": 2490,
+    "positive_rate": 0.5417670682730924,
+    "accuracy": 0.921285140562249,
+    "auroc": 0.9600008835707171,
+    "brier": 0.06355814524854574,
+    "nll": 0.2321986527520218
+  },
+  "validation": {
+    "records": 2490,
+    "positive_rate": 0.5417670682730924,
+    "accuracy": 0.921285140562249,
+    "auroc": 0.9600008835707171,
+    "brier": 0.06267029608058633,
+    "nll": 0.2136243548269427
+  },
+  "validation_llada_rollouts": {
+    "records": 436,
+    "positive_rate": 0.7385321100917431,
+    "accuracy": 0.7431192660550459,
+    "auroc": 0.5950065380843413,
+    "brier": 0.19781568652169093,
+    "nll": 0.6377777702155557,
+    "pairwise": {
+      "pairs": 168,
+      "accuracy": 0.5119047619047619
+    }
+  },
+  "train_seconds": 367.39
+}

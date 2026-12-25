@@ -1,0 +1,33 @@
+{
+  "profile": "rlwithnam",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "gsm8k": 8
+  },
+  "submitted_at_utc": "2026-12-13T17:21:51.083925+00:00",
+  "mode": "collect_rollouts",
+  "dataset": "gsm8k",
+  "rollout_output": "outputs/text/llada-base-math-2026-12-12/neural-verifiers/rollouts/gsm8k-rollouts.json",
+  "rollout_start": 0,
+  "rollout_count": 192,
+  "seeds": [
+    0,
+    1
+  ],
+  "batch_size": 16,
+  "worker": "collect_rollouts",
+  "attempt_id": "2ce03771b56b4acb828b4b6ef1d6959f",
+  "timeout_minutes": 90,
+  "requested_timeout_minutes": 90,
+  "startup_margin_minutes": 5,
+  "gpu_spent_before_usd": 0.0,
+  "monthly_compute_spent_before_usd": 0.01470451,
+  "monthly_credits_left_before_usd": 29.98529549,
+  "gpu_ceiling_with_margin_usd": 6.386671176666666,
+  "gpu_hour_rate_usd": 3.39,
+  "container_hour_rate_usd": 4.0244,
+  "billing_start": "2026-12-01",
+  "timeout_seconds": 5400,
+  "startup_margin_seconds": 300,
+  "call_id": "fc-01M9R6T0PNKE15Y8F35T6DW39F"
+}

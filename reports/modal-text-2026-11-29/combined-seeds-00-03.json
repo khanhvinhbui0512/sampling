@@ -1,0 +1,122 @@
+{
+  "protocol": "Shared LLaDA-8B-Instruct/GSM8K paper protocol",
+  "questions": 300,
+  "samples_per_question": 4,
+  "seeds": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "methods": {
+    "Base": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.7925,
+          "bootstrap_95": [
+            0.755,
+            0.8291666666666667
+          ]
+        },
+        "4": {
+          "rate": 0.9133333333333333,
+          "bootstrap_95": [
+            0.88,
+            0.9433333333333334
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 256.0,
+      "correct_samples": 951,
+      "total_samples": 1200
+    },
+    "TLC": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.7308333333333333,
+          "bootstrap_95": [
+            0.695,
+            0.7658333333333334
+          ]
+        },
+        "4": {
+          "rate": 0.93,
+          "bootstrap_95": [
+            0.9,
+            0.9566666666666667
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 256.0,
+      "correct_samples": 877,
+      "total_samples": 1200
+    },
+    "ReMDM-Loop": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.7991666666666667,
+          "bootstrap_95": [
+            0.7625,
+            0.835
+          ]
+        },
+        "4": {
+          "rate": 0.93,
+          "bootstrap_95": [
+            0.9,
+            0.9566666666666667
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 512.0,
+      "correct_samples": 959,
+      "total_samples": 1200
+    }
+  },
+  "comparisons_vs_base": {
+    "TLC": {
+      "1": {
+        "difference": -0.06166666666666667,
+        "bootstrap_95": [
+          -0.09333333333333334,
+          -0.030833333333333334
+        ]
+      },
+      "4": {
+        "difference": 0.016666666666666666,
+        "bootstrap_95": [
+          -0.013333333333333334,
+          0.04666666666666667
+        ]
+      }
+    },
+    "ReMDM-Loop": {
+      "1": {
+        "difference": 0.006666666666666667,
+        "bootstrap_95": [
+          -0.015,
+          0.029166666666666667
+        ]
+      },
+      "4": {
+        "difference": 0.016666666666666666,
+        "bootstrap_95": [
+          -0.006666666666666667,
+          0.043333333333333335
+        ]
+      }
+    }
+  },
+  "source_slices": [
+    {
+      "first_seed": 0,
+      "last_seed": 1,
+      "directory": "reports/modal-text-2026-11-29/raw-00-01"
+    },
+    {
+      "first_seed": 2,
+      "last_seed": 3,
+      "directory": "reports/modal-text-2026-11-29/raw-02-03"
+    }
+  ]
+}

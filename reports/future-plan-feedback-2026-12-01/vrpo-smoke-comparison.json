@@ -1,0 +1,197 @@
+{
+  "protocol": "Shared LLaDA-8B-Instruct/GSM8K paper protocol",
+  "questions": 8,
+  "samples_per_question": 1,
+  "seeds": [
+    0
+  ],
+  "methods": {
+    "Base": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.625,
+          "bootstrap_95": [
+            0.25,
+            0.875
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 256.0,
+      "total_model_nfe": 2048,
+      "total_verifier_calls": 0,
+      "mean_verifier_calls_per_sample": 0.0,
+      "total_constant_score_assignments": 0,
+      "total_generation_seconds": 91.23478484153748,
+      "mean_wall_seconds_per_sample": 11.404348105192184,
+      "mean_distinct_correct_reasonings_per_question": 0.625,
+      "correct_samples": 5,
+      "answer_parse_rate": 1.0,
+      "total_samples": 8
+    },
+    "VGB": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.625,
+          "bootstrap_95": [
+            0.25,
+            0.875
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 256.0,
+      "total_model_nfe": 2048,
+      "total_verifier_calls": 2726,
+      "mean_verifier_calls_per_sample": 340.75,
+      "total_constant_score_assignments": 0,
+      "total_generation_seconds": 94.05399106000002,
+      "mean_wall_seconds_per_sample": 11.756748882500002,
+      "mean_distinct_correct_reasonings_per_question": 0.625,
+      "correct_samples": 5,
+      "answer_parse_rate": 0.875,
+      "total_samples": 8
+    },
+    "Feedback-Base": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.75,
+          "bootstrap_95": [
+            0.375,
+            1.0
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 256.0,
+      "total_model_nfe": 2048,
+      "total_verifier_calls": 0,
+      "mean_verifier_calls_per_sample": 0.0,
+      "total_constant_score_assignments": 0,
+      "total_generation_seconds": 92.06656130299999,
+      "mean_wall_seconds_per_sample": 11.508320162874998,
+      "mean_distinct_correct_reasonings_per_question": 0.75,
+      "correct_samples": 6,
+      "answer_parse_rate": 1.0,
+      "total_samples": 8
+    },
+    "Feedback-VGB": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.625,
+          "bootstrap_95": [
+            0.25,
+            0.875
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 256.0,
+      "total_model_nfe": 2048,
+      "total_verifier_calls": 2727,
+      "mean_verifier_calls_per_sample": 340.875,
+      "total_constant_score_assignments": 0,
+      "total_generation_seconds": 78.17454243600001,
+      "mean_wall_seconds_per_sample": 9.771817804500001,
+      "mean_distinct_correct_reasonings_per_question": 0.625,
+      "correct_samples": 5,
+      "answer_parse_rate": 1.0,
+      "total_samples": 8
+    }
+  },
+  "comparisons_vs_base": {
+    "VGB": {
+      "1": {
+        "difference": 0.0,
+        "bootstrap_95": [
+          -0.375,
+          0.375
+        ]
+      }
+    },
+    "Feedback-Base": {
+      "1": {
+        "difference": 0.125,
+        "bootstrap_95": [
+          0.0,
+          0.375
+        ]
+      }
+    },
+    "Feedback-VGB": {
+      "1": {
+        "difference": 0.0,
+        "bootstrap_95": [
+          -0.375,
+          0.375
+        ]
+      }
+    }
+  },
+  "feedback_training": {
+    "method": "VRPO",
+    "model_id": "GSAI-ML/LLaDA-1.5",
+    "revision": "84346fd91ba60252d260022201ad6fc5a3468fb2",
+    "base_model_id": "GSAI-ML/LLaDA-8B-Instruct",
+    "base_revision": "08b83a6feb34df1a6011b80c3c00c7563e963b07",
+    "human_preference_data": null,
+    "training_data": "350,000 internally curated preference pairs, including reward-model ranking and some chosen responses replaced with LLM outputs (Appendix D.3). The public description is insufficient to verify GSM8K test overlap.",
+    "reward_definition": "VRPO modifies the DPO preference objective with variance reduction and includes an auxiliary masked diffusion SFT loss. This is preference optimization.",
+    "evaluation_reward": "gsm8k_exact_final_answer_v1",
+    "gpu_hours": 405,
+    "gpu_hardware": "NVIDIA H100",
+    "gpu_cost_usd": null,
+    "source": "https://arxiv.org/html/2505.19223#A4.SS3",
+    "model_card": "https://huggingface.co/GSAI-ML/LLaDA-1.5"
+  },
+  "feedback_effects": {
+    "training_with_base": {
+      "1": {
+        "difference": 0.125,
+        "bootstrap_95": [
+          0.0,
+          0.375
+        ]
+      }
+    },
+    "training_vs_inference_guidance": {
+      "1": {
+        "difference": 0.125,
+        "bootstrap_95": [
+          0.0,
+          0.375
+        ]
+      }
+    },
+    "vgb_on_original": {
+      "1": {
+        "difference": 0.0,
+        "bootstrap_95": [
+          -0.375,
+          0.375
+        ]
+      }
+    },
+    "vgb_on_feedback": {
+      "1": {
+        "difference": -0.125,
+        "bootstrap_95": [
+          -0.375,
+          0.0
+        ]
+      }
+    },
+    "interaction": {
+      "1": {
+        "difference": -0.125,
+        "bootstrap_95": [
+          -0.375,
+          0.0
+        ]
+      }
+    }
+  },
+  "source_slices": [
+    {
+      "first_seed": 0,
+      "last_seed": 0,
+      "directory": "reports/future-plan-feedback-2026-12-01/smoke-raw"
+    }
+  ]
+}

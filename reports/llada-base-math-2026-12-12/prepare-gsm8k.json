@@ -1,0 +1,11 @@
+{
+  "profile": "lmc-transformer",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "gsm8k": 8
+  },
+  "submitted_at_utc": "2026-12-12T06:07:16.157178+00:00",
+  "mode": "prepare",
+  "train_verifier": false,
+  "call_id": "fc-01M9MDSTVG5Z4RRB17JFS41EHF"
+}

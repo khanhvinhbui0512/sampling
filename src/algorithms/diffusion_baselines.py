@@ -1,4 +1,4 @@
-"""QM9 adaptations of ReMDM and the TLC/TCT Two Temperatures samplers.
+"""ReMDM and TLC/TCT samplers for QM9 and text generation.
 
 ReMDM: https://arxiv.org/abs/2503.00307, Eqs. (6)-(7), Algorithms 1-2.
 Two Temperatures: https://arxiv.org/abs/2604.09921, Algorithms 2 and 4.
@@ -85,14 +85,14 @@ def tct_positions(confidence, masked, threshold, position_temperature):
 
 
 def _initial(harness, task, examples, config):
-    states, _ = initial_states_and_prompts(task, harness, examples, config)
+    states, prompts = initial_states_and_prompts(task, harness, examples, config)
     state = torch.tensor(states, dtype=torch.long, device=harness.device)
     stats = [
         {"nfe": 0, "forward": 0, "backward": 0, "steps": 0, "forced": 0,
          "unmasked_tokens": 0, "remasked_tokens": 0, "budget_exhausted": False}
         for _ in examples
     ]
-    return state, stats
+    return state, prompts, stats
 
 
 def _outputs(harness, state, stats):
@@ -103,6 +103,12 @@ def _outputs(harness, state, stats):
             item["output"] = ""
             item["stats"]["budget_exhausted"] = True
     return outputs
+
+
+def _denoise(harness, state, prompts, time=None):
+    if getattr(harness, "prompted_denoising", False):
+        return harness.denoise_logits(state, time=time, prompts=prompts)
+    return harness.denoise_logits(state, time=time) if time is not None else harness.denoise_logits(state)
 
 
 @torch.no_grad()
@@ -122,7 +128,7 @@ def sample_temperature(harness, task, examples, config):
 def sample_remdm(harness, task, examples, config):
     if not examples:
         return []
-    state, stats = _initial(harness, task, examples, config)
+    state, prompts, stats = _initial(harness, task, examples, config)
     original = state.clone()
     editable = original.eq(harness.mask_id)
     active = editable.any(-1).nonzero(as_tuple=True)[0]
@@ -133,7 +139,7 @@ def sample_remdm(harness, task, examples, config):
             break
         t, s = 1 - step / steps, 1 - (step + 1) / steps
         old = state[active]
-        logits = harness.denoise_logits(old, time=t)
+        logits = _denoise(harness, old, [prompts[i] for i in active.tolist()], time=t)
         clean = _clean_probs(logits, harness.mask_id, config["temperature"])
         sigma = remdm_sigma(1 - t, 1 - s, config["eta"], config["schedule"])
         if t > config["switch_time"]:
@@ -164,10 +170,81 @@ def sample_remdm(harness, task, examples, config):
 
 
 @torch.no_grad()
+def sample_remdm_loop(harness, task, examples, config):
+    """LLaDA MaskGiT adaptation from ReMDM Appendix D.4.
+
+    The published 32-token protocol first commits 28 tokens, then performs 32
+    remask/reveal iterations, then fills the four remaining masks. Countdown
+    remasks one token per loop step; TruthfulQA remasks four.
+    """
+    if not examples:
+        return []
+    state, prompts, stats = _initial(harness, task, examples, config)
+    if state.shape[1] != 32:
+        raise ValueError("paper ReMDM-loop requires a 32-token generation length")
+    initial_tokens = int(config.get("initial_tokens", 28))
+    loop_steps = int(config.get("loop_steps", 32))
+    remask_count = int(config.get("remask_count", 1))
+    temperature = float(config.get("temperature", 1.0))
+    if not 0 < initial_tokens < 32 or loop_steps < 0 or not 0 < remask_count <= 32 - initial_tokens:
+        raise ValueError("invalid ReMDM-loop counts")
+
+    def predict():
+        logits = _denoise(harness, state, prompts)
+        clean = _clean_probs(logits, harness.mask_id, temperature)
+        tokens = _draw(clean)
+        confidence = _clean_probs(logits, harness.mask_id, 1.0).gather(
+            -1, tokens[..., None]
+        ).squeeze(-1)
+        for item in stats:
+            item["nfe"] += 1
+            item["forward"] += 1
+            item["steps"] += 1
+        return tokens, confidence, logits
+
+    for _ in range(initial_tokens):
+        tokens, confidence, _ = predict()
+        masked = state.eq(harness.mask_id)
+        position = confidence.masked_fill(~masked, -math.inf).argmax(-1)
+        chosen = tokens.gather(1, position[:, None])
+        state.scatter_(1, position[:, None], chosen)
+        for item in stats:
+            item["unmasked_tokens"] += 1
+
+    for _ in range(loop_steps):
+        tokens, confidence, logits = predict()
+        masked = state.eq(harness.mask_id)
+        current_confidence = _clean_probs(logits, harness.mask_id, 1.0).gather(
+            -1, state[..., None]
+        ).squeeze(-1)
+        to_remask = current_confidence.masked_fill(masked, math.inf).topk(
+            remask_count, dim=-1, largest=False
+        ).indices
+        to_reveal = confidence.masked_fill(~masked, -math.inf).topk(
+            remask_count, dim=-1
+        ).indices
+        chosen = tokens.gather(1, to_reveal)
+        state.scatter_(1, to_remask, harness.mask_id)
+        state.scatter_(1, to_reveal, chosen)
+        for item in stats:
+            item["remasked_tokens"] += remask_count
+            item["unmasked_tokens"] += remask_count
+
+    for _ in range(32 - initial_tokens):
+        tokens, confidence, _ = predict()
+        masked = state.eq(harness.mask_id)
+        position = confidence.masked_fill(~masked, -math.inf).argmax(-1)
+        state.scatter_(1, position[:, None], tokens.gather(1, position[:, None]))
+        for item in stats:
+            item["unmasked_tokens"] += 1
+    return _outputs(harness, state, stats)
+
+
+@torch.no_grad()
 def sample_two_temperatures(harness, task, examples, config):
     if not examples:
         return []
-    state, stats = _initial(harness, task, examples, config)
+    state, prompts, stats = _initial(harness, task, examples, config)
     initial_masks = state.eq(harness.mask_id).sum(-1)
     steps = config["steps"]
     for step in range(steps):
@@ -183,7 +260,7 @@ def sample_two_temperatures(harness, task, examples, config):
                 break
             continue
         old = state[active]
-        logits = harness.denoise_logits(old)
+        logits = _denoise(harness, old, [prompts[i] for i in active.tolist()])
         base_probs = _clean_probs(logits, harness.mask_id)
         tokens = _draw(_clean_probs(logits, harness.mask_id, config["token_temperature"]))
         confidence = base_probs.gather(-1, tokens[..., None]).squeeze(-1)

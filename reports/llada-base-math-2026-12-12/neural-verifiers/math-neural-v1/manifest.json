@@ -1,0 +1,80 @@
+{
+  "kind": "qwen25_neural_process_verifier_v1",
+  "dataset": "math",
+  "backbone": "Qwen/Qwen2.5-0.5B",
+  "backbone_revision": "060db6499f32faf8b98477b0a26969ef7d8b9987",
+  "weights_file": "weights.pt",
+  "weights_sha256": "4eb58b4e0e3018fe954e8bcd33c33434268e3edcdd794f059c79497b6a181603",
+  "temperature": 1.5189,
+  "best_epoch": 2,
+  "max_length": 768,
+  "llada_model": "GSAI-ML/LLaDA-8B-Base",
+  "llada_revision": "0f2787f2d87eac5eed8a087d5ecd24277e6255b2",
+  "llada_tokenizer_vocab_sha256": "6ce68257103fee7554edc0ad47ed307818144f72c4226b0dc46239de57254d60",
+  "hyperparameters": {
+    "max_questions": 2500,
+    "epochs": 2,
+    "lr": 2e-05,
+    "batch_size": 32,
+    "grad_accum": 2,
+    "seed": 42
+  },
+  "data_provenance": {
+    "dataset": "DigitalLearningGmbH/MATH-lighteval",
+    "dataset_revision": "0530c78699ea5e8eb5530600900e1f328b48acad",
+    "split": "train",
+    "test_excluded_sources": [
+      "HuggingFaceH4/MATH-500:test@6e4ed1a2a79af7d8630a6b768ec859cb5af4d3be",
+      "DigitalLearningGmbH/MATH-lighteval:test@0530c78699ea5e8eb5530600900e1f328b48acad"
+    ],
+    "raw_train_count": 7496,
+    "test_overlap_dropped": 1,
+    "filtered_train_count": 7495,
+    "zero_test_overlap_verified": true,
+    "order_seed": 12345,
+    "model_revision": "0f2787f2d87eac5eed8a087d5ecd24277e6255b2",
+    "on_policy_llada_rollouts": true,
+    "process_corruptions": true
+  },
+  "data_stats": {
+    "total_questions": 2500,
+    "train_questions": 2246,
+    "val_questions": 254,
+    "train_records": 18936,
+    "val_records": 2218,
+    "rollout_count": 192,
+    "rollout_correct": 57,
+    "rollout_incorrect": 135,
+    "train_rollout_records": 1312,
+    "val_rollout_records": 224
+  },
+  "validation_uncalibrated": {
+    "records": 2218,
+    "positive_rate": 0.4927862939585212,
+    "accuracy": 0.8228133453561768,
+    "auroc": 0.9053329267052963,
+    "brier": 0.1240600419507483,
+    "nll": 0.4021410036910531
+  },
+  "validation": {
+    "records": 2218,
+    "positive_rate": 0.4927862939585212,
+    "accuracy": 0.8228133453561768,
+    "auroc": 0.9053329267052963,
+    "brier": 0.1226207884544799,
+    "nll": 0.3812480648675277
+  },
+  "validation_llada_rollouts": {
+    "records": 224,
+    "positive_rate": 0.42857142857142855,
+    "accuracy": 0.5491071428571429,
+    "auroc": 0.595947265625,
+    "brier": 0.30757166908792605,
+    "nll": 0.9193912121067681,
+    "pairwise": {
+      "pairs": 128,
+      "accuracy": 0.703125
+    }
+  },
+  "train_seconds": 661.85
+}

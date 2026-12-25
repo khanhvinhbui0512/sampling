@@ -1,0 +1,26 @@
+{
+  "profile": "teleport",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "gsm8k": 8
+  },
+  "submitted_at_utc": "2026-12-12T17:14:19.347413+00:00",
+  "mode": "evaluate",
+  "seeds": [
+    4
+  ],
+  "methods": [
+    "VGB-Momentum"
+  ],
+  "output_dir": "outputs/text/llada-base-math-2026-12-12/pilot",
+  "batch_size": 8,
+  "gpu_spent_before_usd": 29.7977477,
+  "gpu_ceiling_with_margin_usd": 29.990789366666665,
+  "gpu_hour_rate_usd": 3.39,
+  "billing_start": "2026-11-01",
+  "worker": "evaluate_cached",
+  "timeout_seconds": 140,
+  "startup_margin_seconds": 65,
+  "attempt_id": "480d726d33ba4773a33c7e6bced4b9ac",
+  "call_id": "fc-01M9NKZGEEGBMXWZ9GCJVF0RDY"
+}

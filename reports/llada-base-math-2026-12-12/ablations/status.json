@@ -1,0 +1,145 @@
+{
+  "updated_at_utc": "2026-12-15T13:01:21+00:00",
+  "math8_logistic_v2_8seeds": {
+    "VGB": {
+      "correct": 21,
+      "samples": 64,
+      "pass_at_k": {
+        "1": 0.328125,
+        "2": 0.4375,
+        "4": 0.5339285714285714,
+        "5": 0.5647321428571429,
+        "8": 0.625
+      },
+      "pass_at_2048_nfe": {
+        "samples": 4,
+        "pass_rate": 0.5339285714285714
+      },
+      "pass_at_4096_nfe": {
+        "samples": 8,
+        "pass_rate": 0.625
+      },
+      "parse_rate": 0.75,
+      "missing_answer": 14,
+      "unparseable_answer": 2,
+      "verifier_calls": 45971,
+      "seconds": 2449.59,
+      "mean_distinct_correct_reasonings_per_question": 2.5,
+      "correct_draws_by_question": {
+        "math-361": 0,
+        "math-73": 4,
+        "math-374": 7,
+        "math-155": 7,
+        "math-104": 0,
+        "math-394": 0,
+        "math-377": 1,
+        "math-124": 2
+      }
+    },
+    "VGB-Momentum": {
+      "correct": 26,
+      "samples": 64,
+      "pass_at_k": {
+        "1": 0.40625,
+        "2": 0.5446428571428572,
+        "4": 0.6589285714285714,
+        "5": 0.6897321428571429,
+        "8": 0.75
+      },
+      "pass_at_2048_nfe": {
+        "samples": 4,
+        "pass_rate": 0.6589285714285714
+      },
+      "pass_at_4096_nfe": {
+        "samples": 8,
+        "pass_rate": 0.75
+      },
+      "parse_rate": 0.921875,
+      "missing_answer": 5,
+      "unparseable_answer": 0,
+      "verifier_calls": 39132,
+      "seconds": 2417.89,
+      "mean_distinct_correct_reasonings_per_question": 2.875,
+      "correct_draws_by_question": {
+        "math-361": 0,
+        "math-73": 6,
+        "math-374": 8,
+        "math-155": 4,
+        "math-104": 1,
+        "math-394": 0,
+        "math-377": 5,
+        "math-124": 2
+      }
+    }
+  },
+  "gsm8k300_constant_seed0": {
+    "seeds": [
+      0
+    ],
+    "questions": 300,
+    "verifier_sha256": "4892ba3bd9c72577b17da0dd386f13a8031d4c08cd57c19444d60ab083d5986a",
+    "VGB-Momentum-Constant": {
+      "correct": 194,
+      "samples": 300,
+      "pass_at_1": 0.6466666666666666,
+      "parse_rate": 0.99,
+      "missing_answer": 1,
+      "unparseable_answer": 2,
+      "verifier_calls": 94790,
+      "seconds": 3084.88
+    },
+    "paired_bootstrap_seed0": {
+      "logistic_v2_minus_constant_0_5": {
+        "diff": -0.03333333333333333,
+        "ci95": [
+          -0.09,
+          0.023333333333333334
+        ]
+      },
+      "constant_0_5_minus_base": {
+        "diff": -0.09333333333333334,
+        "ci95": [
+          -0.15,
+          -0.04
+        ]
+      }
+    }
+  },
+  "modal_billing_new_4workspaces_2026_12": {
+    "total_used_usd": 88.07,
+    "total_left_usd": 31.93,
+    "total_billed_usd": 0.0,
+    "total_active_tasks": 0,
+    "workspaces": [
+      {
+        "profile": "trainmodel",
+        "credits_used_usd": 29.24,
+        "credits_left_usd": 0.76,
+        "billed_cost_usd": 0.0,
+        "active_tasks": 0
+      },
+      {
+        "profile": "finetunellm",
+        "credits_used_usd": 29.45,
+        "credits_left_usd": 0.55,
+        "billed_cost_usd": 0.0,
+        "active_tasks": 0
+      },
+      {
+        "profile": "bichkieunguyen0937",
+        "credits_used_usd": 29.37,
+        "credits_left_usd": 0.63,
+        "billed_cost_usd": 0.0,
+        "active_tasks": 0
+      },
+      {
+        "profile": "pretrained",
+        "credits_used_usd": 0.01,
+        "credits_left_usd": 29.99,
+        "billed_cost_usd": 0.0,
+        "active_tasks": 0,
+        "status": "needs_payment_method_for_rtx6000"
+      }
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "profile": "curvature",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "math": 8
+  },
+  "submitted_at_utc": "2026-12-12T06:43:49.529131+00:00",
+  "mode": "evaluate",
+  "seeds": [
+    0
+  ],
+  "methods": [
+    "VGB-Momentum"
+  ],
+  "output_dir": "outputs/text/llada-base-math-2026-12-12/pilot",
+  "batch_size": 8,
+  "gpu_spent_before_usd": 29.40201143,
+  "gpu_ceiling_with_margin_usd": 29.967011430000003,
+  "gpu_hour_rate_usd": 3.39,
+  "billing_start": "2026-11-01",
+  "timeout_minutes": 5,
+  "requested_timeout_minutes": 7,
+  "attempt_id": "658b339a6b6a44c39967c013e1f81325",
+  "call_id": "fc-01M9MFX229YK64EKS87Z4GDW0B"
+}

@@ -186,6 +186,14 @@ def sample_vgb_momentum(harness, task, examples, verifier=None, config=None):
             max_steps,
             stop_on_eos,
         )
+        if config.get("strict_max_steps") and max_steps is not None:
+            remaining = []
+            for idx in active:
+                if float(stats[idx].get("nfe", 0.0)) >= float(budget_value(max_steps, idx)):
+                    finished[idx] = True
+                else:
+                    remaining.append(idx)
+            active = remaining
         if not active:
             continue
 

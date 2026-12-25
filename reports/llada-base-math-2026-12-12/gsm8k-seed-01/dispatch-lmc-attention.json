@@ -1,0 +1,26 @@
+{
+  "profile": "lmc-attention",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "gsm8k": 8
+  },
+  "submitted_at_utc": "2026-12-12T11:33:59.382494+00:00",
+  "mode": "evaluate",
+  "seeds": [
+    1
+  ],
+  "methods": [
+    "ReMDM-Loop"
+  ],
+  "output_dir": "outputs/text/llada-base-math-2026-12-12/pilot",
+  "batch_size": 8,
+  "gpu_spent_before_usd": 29.56644217,
+  "gpu_ceiling_with_margin_usd": 29.961942169999997,
+  "gpu_hour_rate_usd": 3.39,
+  "billing_start": "2026-11-01",
+  "timeout_minutes": 4,
+  "requested_timeout_minutes": 4,
+  "startup_margin_minutes": 3,
+  "attempt_id": "869a4a809077460088ca608723c1ae71",
+  "call_id": "fc-01M9N0GB223GQ5BZQ881N1EVM6"
+}

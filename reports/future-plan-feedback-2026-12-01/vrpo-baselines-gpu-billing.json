@@ -1,0 +1,71 @@
+{
+  "checked_at_utc": "2026-12-01T16:28:06.732387+00:00",
+  "billing_start_utc": "2026-11-01",
+  "billing_kind": "GPU resource charges, workspace-wide",
+  "gpu_delta_since_dispatch_usd": 56.59073076,
+  "workspaces": [
+    {
+      "profile": "curvature",
+      "gpu_billed_total_usd": 28.138627630000002,
+      "gpu_before_dispatch_usd": 23.67611096,
+      "gpu_delta_since_dispatch_usd": 4.462516670000003,
+      "active_tasks": 0
+    },
+    {
+      "profile": "khanhvinhbui0512",
+      "gpu_billed_total_usd": 27.4970617,
+      "gpu_before_dispatch_usd": 22.87294463,
+      "gpu_delta_since_dispatch_usd": 4.6241170700000005,
+      "active_tasks": 0
+    },
+    {
+      "profile": "khanhvinhbuilhp",
+      "gpu_billed_total_usd": 29.24281524,
+      "gpu_before_dispatch_usd": 17.99309245,
+      "gpu_delta_since_dispatch_usd": 11.24972279,
+      "active_tasks": 0
+    },
+    {
+      "profile": "lmc-attention",
+      "gpu_billed_total_usd": 28.042673399999998,
+      "gpu_before_dispatch_usd": 23.57004451,
+      "gpu_delta_since_dispatch_usd": 4.472628889999999,
+      "active_tasks": 0
+    },
+    {
+      "profile": "lmc-transformer",
+      "gpu_billed_total_usd": 28.87945802,
+      "gpu_before_dispatch_usd": 24.405157560000003,
+      "gpu_delta_since_dispatch_usd": 4.4743004599999985,
+      "active_tasks": 0
+    },
+    {
+      "profile": "numerical",
+      "gpu_billed_total_usd": 29.83793761,
+      "gpu_before_dispatch_usd": 20.565871440000002,
+      "gpu_delta_since_dispatch_usd": 9.272066169999999,
+      "active_tasks": 0
+    },
+    {
+      "profile": "optimization",
+      "gpu_billed_total_usd": 28.576407969999998,
+      "gpu_before_dispatch_usd": 24.095248859999998,
+      "gpu_delta_since_dispatch_usd": 4.48115911,
+      "active_tasks": 0
+    },
+    {
+      "profile": "reinforcement",
+      "gpu_billed_total_usd": 29.37235402,
+      "gpu_before_dispatch_usd": 20.469180989999998,
+      "gpu_delta_since_dispatch_usd": 8.903173030000001,
+      "active_tasks": 0
+    },
+    {
+      "profile": "teleport",
+      "gpu_billed_total_usd": 27.51564544,
+      "gpu_before_dispatch_usd": 22.864598870000002,
+      "gpu_delta_since_dispatch_usd": 4.651046569999998,
+      "active_tasks": 0
+    }
+  ]
+}

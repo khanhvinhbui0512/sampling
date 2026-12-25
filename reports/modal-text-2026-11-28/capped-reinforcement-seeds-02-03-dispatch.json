@@ -1,0 +1,20 @@
+{
+  "profile": "reinforcement",
+  "app": "sampling-paper-two-temperatures",
+  "call_id": "fc-01M8FAN7N8689EXWHBBBMH5F5Q",
+  "output_dir": "outputs/text/shared-gsm8k-300x2-reinforcement-seeds-02-03-2026-11-28",
+  "questions": 300,
+  "seeds": [
+    2,
+    3
+  ],
+  "methods": [
+    "Base",
+    "TLC",
+    "ReMDM-Loop"
+  ],
+  "gpu_spent_before_usd": 0,
+  "gpu_hour_rate_usd": 3.03,
+  "gpu_ceiling_with_margin_usd": 24.24,
+  "submitted_at_utc": "2026-11-27T20:20:27.960511+00:00"
+}

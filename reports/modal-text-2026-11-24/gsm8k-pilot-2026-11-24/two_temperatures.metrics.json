@@ -1,0 +1,25 @@
+{
+  "problems": 8,
+  "samples": 32,
+  "samples_per_problem": 4,
+  "pass_at_1": 0.5625,
+  "pass_at_k": 0.625,
+  "valid_outputs": 18,
+  "distinct_valid_reasonings": 18,
+  "distinct_valid_reasonings_per_problem": 2.25,
+  "unique_valid_fraction": 1.0,
+  "cost": {
+    "sampler_nfe": 1024,
+    "verifier_model_nfe": 0,
+    "verifier_rollouts": 0,
+    "exact_checks": 32,
+    "total_model_nfe": 1024
+  },
+  "model_nfe_per_output": 32.0,
+  "method": "Two-Temperatures",
+  "checkpoint": "GSAI-ML/LLaDA-8B-Instruct",
+  "seed": 42,
+  "sampling_seconds": 26.256041201000002,
+  "verifier_access": "none",
+  "sampler_step_cap": 32
+}
