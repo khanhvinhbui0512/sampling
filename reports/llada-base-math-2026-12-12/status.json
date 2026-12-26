@@ -1,0 +1,66 @@
+{
+  "checked_at_utc": "2026-12-12T11:34:37.024656+00:00",
+  "prepare": {
+    "gsm8k": {
+      "status": "complete"
+    },
+    "math": {
+      "status": "complete"
+    },
+    "aime25": {
+      "status": "complete"
+    },
+    "aime24": {
+      "status": "complete"
+    }
+  },
+  "submit": {
+    "gsm8k": {
+      "status": "submitted",
+      "profile": "lmc-transformer",
+      "call_id": "fc-01M9ME8F65ECSBS66RTXDCDH42",
+      "gpu_ceiling": 29.95295802
+    },
+    "math": {
+      "status": "submitted",
+      "profile": "lmc-attention",
+      "call_id": "fc-01M9ME8F8V84MGDDPRJSKKH1VA",
+      "gpu_ceiling": 29.963673399999998
+    },
+    "aime24": {
+      "status": "submitted",
+      "profile": "teleport",
+      "call_id": "fc-01M9ME8G4888S0993WXFRMQJJ4",
+      "gpu_ceiling": 29.94514544
+    },
+    "aime25": {
+      "status": "submitted",
+      "profile": "khanhvinhbui0512",
+      "call_id": "fc-01M9MEFDASKG0GXRXVEW05QVV0",
+      "gpu_ceiling": 29.9830617
+    }
+  },
+  "evaluate": {
+    "gsm8k": {
+      "status": "complete"
+    },
+    "math": {
+      "status": "complete",
+      "profile": "curvature",
+      "call_id": "fc-01M9MFYYJT8Y5A5V0AC7JPAY7C"
+    },
+    "aime24": {
+      "status": "complete",
+      "primary_worker": {
+        "status": "failed",
+        "error": "FunctionTimeoutError: Task's current input in-01M9ME8G4T2ZJ6RGMPB07E56NA:1797056118959-0 hit its timeout of 2280s"
+      },
+      "backup_profile": "curvature",
+      "backup_call_id": "fc-01M9MFCJNHY0XCPZKP66QZNGD2"
+    },
+    "aime25": {
+      "status": "complete"
+    }
+  },
+  "metrics": "pilot-results.json"
+}

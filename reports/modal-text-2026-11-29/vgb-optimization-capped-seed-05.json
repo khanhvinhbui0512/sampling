@@ -1,0 +1,19 @@
+{
+  "profile": "optimization",
+  "app": "sampling-paper-vgb",
+  "call_id": "fc-01M8NH1M3D13D1N8W0455990FY",
+  "method": "VGB",
+  "mode": "capped",
+  "seeds": [
+    5,
+    6,
+    7
+  ],
+  "questions": 300,
+  "output_dir": "outputs/text/paper-vgb-300x8-seeds-05-07",
+  "verifier_path": "outputs/text/paper-vgb/verifier_train.json",
+  "gpu_spent_before_usd": 5.05336669,
+  "gpu_hour_rate_usd": 3.03,
+  "gpu_budget_estimate_with_margin_usd": 29.29336669,
+  "submitted_at_utc": "2026-11-30T06:07:33.257078+00:00"
+}

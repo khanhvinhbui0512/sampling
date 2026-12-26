@@ -1,0 +1,36 @@
+{
+  "profile": "neuraltangent",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "math": 100
+  },
+  "submitted_at_utc": "2026-12-15T16:53:56.236117+00:00",
+  "mode": "evaluate",
+  "seeds": [
+    0
+  ],
+  "methods": [
+    "Base",
+    "TLC"
+  ],
+  "output_dir": "outputs/text/llada-base-math-2026-12-12/math-100-logistic-v2",
+  "verifier_path": null,
+  "batch_size": 8,
+  "question_start": null,
+  "question_end": null,
+  "worker": "evaluate",
+  "attempt_id": "1f79a447139c4f85bc6d2ad03e7e0350",
+  "timeout_minutes": 155,
+  "requested_timeout_minutes": 155,
+  "startup_margin_minutes": 5,
+  "gpu_spent_before_usd": 2.58581717,
+  "monthly_compute_spent_before_usd": 3.35,
+  "monthly_credits_left_before_usd": 26.65,
+  "gpu_ceiling_with_margin_usd": 13.577200000000001,
+  "gpu_hour_rate_usd": 3.39,
+  "container_hour_rate_usd": 3.8352000000000004,
+  "billing_start": "2026-12-01",
+  "timeout_seconds": 9300,
+  "startup_margin_seconds": 300,
+  "call_id": "fc-01M9XA0BSYARDY4SM9DSH3QR6H"
+}

@@ -1,0 +1,11 @@
+{
+  "profile": "teleport",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "aime24": 8
+  },
+  "submitted_at_utc": "2026-12-12T06:09:18.946492+00:00",
+  "mode": "prepare",
+  "train_verifier": true,
+  "call_id": "fc-01M9MDXHR58MKZKMMY6TBCB7GX"
+}

@@ -1,0 +1,14 @@
+{
+  "checked_at_utc": "2026-12-12T06:57:01.298483+00:00",
+  "primary_cancelled": "fc-01M9ME8G4888S0993WXFRMQJJ4",
+  "primary_methods": [
+    "Base",
+    "TLC",
+    "ReMDM-Loop",
+    "VGB"
+  ],
+  "backup_call_id": "fc-01M9MFCJNHY0XCPZKP66QZNGD2",
+  "backup_methods": [
+    "VGB-Momentum"
+  ]
+}

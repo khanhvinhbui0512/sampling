@@ -1,0 +1,102 @@
+{
+  "protocol": "llada-8b-base-paired-math-v1",
+  "model": "GSAI-ML/LLaDA-8B-Base",
+  "revision": "0f2787f2d87eac5eed8a087d5ecd24277e6255b2",
+  "seeds": [
+    0,
+    1
+  ],
+  "benchmarks": {
+    "gsm8k": {
+      "questions": 8,
+      "nfe_budget_per_question": 512,
+      "methods": {
+        "Base": {
+          "pass_at_k": {
+            "1": 0.75,
+            "2": 0.875
+          },
+          "correct": 12,
+          "samples": 16,
+          "parse_rate": 1.0,
+          "nfe_per_sample": 256,
+          "total_model_nfe": 4096,
+          "verifier_calls": 0,
+          "seconds": 201.30972921,
+          "budget_matched": {
+            "samples": 2,
+            "pass_rate": 0.875
+          }
+        },
+        "TLC": {
+          "pass_at_k": {
+            "1": 0.375,
+            "2": 0.5
+          },
+          "correct": 6,
+          "samples": 16,
+          "parse_rate": 1.0,
+          "nfe_per_sample": 256,
+          "total_model_nfe": 4096,
+          "verifier_calls": 0,
+          "seconds": 168.59634036900002,
+          "budget_matched": {
+            "samples": 2,
+            "pass_rate": 0.5
+          }
+        },
+        "ReMDM-Loop": {
+          "pass_at_k": {
+            "1": 1.0,
+            "2": 1.0
+          },
+          "correct": 16,
+          "samples": 16,
+          "parse_rate": 1.0,
+          "nfe_per_sample": 512,
+          "total_model_nfe": 8192,
+          "verifier_calls": 0,
+          "seconds": 339.8748701290001,
+          "budget_matched": {
+            "samples": 1,
+            "pass_rate": 1.0
+          }
+        },
+        "VGB": {
+          "pass_at_k": {
+            "1": 0.625,
+            "2": 0.875
+          },
+          "correct": 10,
+          "samples": 16,
+          "parse_rate": 0.875,
+          "nfe_per_sample": 256,
+          "total_model_nfe": 4096,
+          "verifier_calls": 5976,
+          "seconds": 172.45914985299999,
+          "budget_matched": {
+            "samples": 2,
+            "pass_rate": 0.875
+          }
+        },
+        "VGB-Momentum": {
+          "pass_at_k": {
+            "1": 0.625,
+            "2": 0.75
+          },
+          "correct": 10,
+          "samples": 16,
+          "parse_rate": 1.0,
+          "nfe_per_sample": 256,
+          "total_model_nfe": 4096,
+          "verifier_calls": 5129,
+          "seconds": 172.224973402,
+          "budget_matched": {
+            "samples": 2,
+            "pass_rate": 0.75
+          }
+        }
+      }
+    }
+  }
+}

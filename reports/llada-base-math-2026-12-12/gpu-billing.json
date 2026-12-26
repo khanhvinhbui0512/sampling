@@ -1,0 +1,87 @@
+{
+  "checked_at_utc": "2026-12-13T02:49:26.957256+00:00",
+  "billing_start": "2026-11-01",
+  "gpu_cap_per_workspace_usd": 30,
+  "workspaces": [
+    {
+      "profile": "khanhvinhbui0512",
+      "gpu_total_usd": 29.91098315,
+      "gpu_left_usd": 0.08901685,
+      "rtx_pro_6000_usd_hour": 3.39,
+      "active_tasks": 0
+    },
+    {
+      "profile": "curvature",
+      "gpu_total_usd": 29.924484430000003,
+      "gpu_left_usd": 0.07551557,
+      "rtx_pro_6000_usd_hour": 3.39,
+      "active_tasks": 0
+    },
+    {
+      "profile": "numerical",
+      "gpu_total_usd": 29.837937600000004,
+      "gpu_left_usd": 0.1620624,
+      "rtx_pro_6000_usd_hour": 3.03,
+      "active_tasks": 0
+    },
+    {
+      "profile": "rlwithnam",
+      "gpu_total_usd": 33.246730379999995,
+      "gpu_left_usd": -3.24673038,
+      "rtx_pro_6000_usd_hour": 3.03,
+      "active_tasks": 0
+    },
+    {
+      "profile": "reinforcement",
+      "gpu_total_usd": 29.81870353,
+      "gpu_left_usd": 0.18129647,
+      "rtx_pro_6000_usd_hour": 3.39,
+      "active_tasks": 0
+    },
+    {
+      "profile": "khanhvinhbuilhp",
+      "gpu_total_usd": 30.57941598,
+      "gpu_left_usd": -0.57941598,
+      "rtx_pro_6000_usd_hour": 3.03,
+      "active_tasks": 0
+    },
+    {
+      "profile": "lmc-attention",
+      "gpu_total_usd": 29.925489879999997,
+      "gpu_left_usd": 0.07451012,
+      "rtx_pro_6000_usd_hour": 3.39,
+      "active_tasks": 0
+    },
+    {
+      "profile": "lmc-transformer",
+      "gpu_total_usd": 29.93052806,
+      "gpu_left_usd": 0.06947194,
+      "rtx_pro_6000_usd_hour": 3.39,
+      "active_tasks": 0
+    },
+    {
+      "profile": "teleport",
+      "gpu_total_usd": 29.92204704,
+      "gpu_left_usd": 0.07795296,
+      "rtx_pro_6000_usd_hour": 3.39,
+      "active_tasks": 0
+    },
+    {
+      "profile": "optimization",
+      "gpu_total_usd": 29.946866240000002,
+      "gpu_left_usd": 0.05313376,
+      "rtx_pro_6000_usd_hour": 3.39,
+      "active_tasks": 0
+    }
+  ],
+  "participating_profiles": [
+    "khanhvinhbui0512",
+    "curvature",
+    "reinforcement",
+    "lmc-attention",
+    "lmc-transformer",
+    "teleport",
+    "optimization"
+  ],
+  "previous_snapshot_utc": "2026-12-12T17:22:24.658652+00:00"
+}

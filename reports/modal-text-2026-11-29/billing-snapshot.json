@@ -1,0 +1,34 @@
+{
+  "checked_at_utc": "2026-11-29T06:44:53.639965+00:00",
+  "source": "modal billing report --for this month --show-resources --json",
+  "workspaces": {
+    "khanhvinhbuilhp": {
+      "Memory": 1.52041159,
+      "GPU": 17.99309245,
+      "Network Egress": 0.02382859,
+      "CPU": 2.2529087,
+      "total": 21.790241329999997
+    },
+    "reinforcement": {
+      "Memory": 1.5178720399999999,
+      "GPU": 17.9626851,
+      "Network Egress": 0.00289295,
+      "CPU": 2.25053524,
+      "total": 21.733985330000003
+    },
+    "numerical": {
+      "GPU": 0.18011662,
+      "Network Egress": 0.01664351,
+      "CPU": 0.02822689,
+      "Memory": 0.01539777,
+      "total": 0.24038479000000001
+    },
+    "rlwithnam": {
+      "GPU": 33.246730379999995,
+      "Memory": 2.8091264099999997,
+      "CPU": 4.15988695,
+      "Network Egress": 0.015649490000000002,
+      "total": 40.231393229999995
+    }
+  }
+}

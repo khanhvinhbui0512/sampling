@@ -1,0 +1,96 @@
+{
+  "protocol": "llada-8b-base-paired-math-v1",
+  "model": "GSAI-ML/LLaDA-8B-Base",
+  "revision": "0f2787f2d87eac5eed8a087d5ecd24277e6255b2",
+  "seeds": [
+    0
+  ],
+  "benchmarks": {
+    "gsm8k": {
+      "questions": 8,
+      "nfe_budget_per_question": 256,
+      "methods": {
+        "Base": {
+          "pass_at_k": {
+            "1": 0.625
+          },
+          "correct": 5,
+          "samples": 8,
+          "parse_rate": 1.0,
+          "nfe_per_sample": 256,
+          "total_model_nfe": 2048,
+          "verifier_calls": 0,
+          "seconds": 100.215701665,
+          "budget_matched": {
+            "samples": 1,
+            "pass_rate": 0.625
+          }
+        },
+        "TLC": {
+          "pass_at_k": {
+            "1": 0.375
+          },
+          "correct": 3,
+          "samples": 8,
+          "parse_rate": 1.0,
+          "nfe_per_sample": 256,
+          "total_model_nfe": 2048,
+          "verifier_calls": 0,
+          "seconds": 84.16889173800001,
+          "budget_matched": {
+            "samples": 1,
+            "pass_rate": 0.375
+          }
+        },
+        "ReMDM-Loop": {
+          "pass_at_k": {
+            "1": 1.0
+          },
+          "correct": 8,
+          "samples": 8,
+          "parse_rate": 1.0,
+          "nfe_per_sample": 512,
+          "total_model_nfe": 4096,
+          "verifier_calls": 0,
+          "seconds": 162.67667312300003,
+          "budget_matched": {
+            "samples": 0,
+            "pass_rate": null
+          }
+        },
+        "VGB": {
+          "pass_at_k": {
+            "1": 0.5
+          },
+          "correct": 4,
+          "samples": 8,
+          "parse_rate": 0.875,
+          "nfe_per_sample": 256,
+          "total_model_nfe": 2048,
+          "verifier_calls": 3031,
+          "seconds": 85.96461013999999,
+          "budget_matched": {
+            "samples": 1,
+            "pass_rate": 0.5
+          }
+        },
+        "VGB-Momentum": {
+          "pass_at_k": {
+            "1": 0.625
+          },
+          "correct": 5,
+          "samples": 8,
+          "parse_rate": 1.0,
+          "nfe_per_sample": 256,
+          "total_model_nfe": 2048,
+          "verifier_calls": 2583,
+          "seconds": 85.89442943299997,
+          "budget_matched": {
+            "samples": 1,
+            "pass_rate": 0.625
+          }
+        }
+      }
+    }
+  }
+}

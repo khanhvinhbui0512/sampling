@@ -1,0 +1,739 @@
+{
+  "protocol": "llada-8b-base-paired-math-v1",
+  "model": "GSAI-ML/LLaDA-8B-Base",
+  "revision": "0f2787f2d87eac5eed8a087d5ecd24277e6255b2",
+  "dataset": "gsm8k:300",
+  "seeds": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "verifier": {
+    "path": "reports/llada-base-math-2026-12-12/logistic-v2/gsm8k-logistic-v2.json",
+    "sha256": "7a401c9e868f00e206f4422797f892b21e96f98fcecd9821ff20bfb9287ee3de"
+  },
+  "methods": {
+    "Base": {
+      "correct": 892,
+      "samples": 1200,
+      "nfe_per_sample": 256,
+      "total_model_nfe": 307200,
+      "parse_rate": 0.985,
+      "missing_answer": 10,
+      "unparseable_answer": 8,
+      "incorrect_parsed_answer": 290,
+      "mean_distinct_correct_reasonings_per_question": 2.56,
+      "verifier_calls": 0,
+      "mean_verifier_calls_per_sample": 0.0,
+      "seconds": 12083.25,
+      "mean_seconds_per_sample": 10.069,
+      "minutes_per_seed": 50.35,
+      "budget_512_samples": 2,
+      "budget_1024_samples": 4,
+      "metrics_with_ci95": {
+        "pass@1": {
+          "rate": 0.7433333333333333,
+          "ci95": [
+            0.7016666666666667,
+            0.7841666666666667
+          ]
+        },
+        "pass@2": {
+          "rate": 0.8255555555555556,
+          "ci95": [
+            0.7866666666666666,
+            0.8633333333333333
+          ]
+        },
+        "pass@3": {
+          "rate": 0.8591666666666666,
+          "ci95": [
+            0.8208333333333333,
+            0.895
+          ]
+        },
+        "pass@4": {
+          "rate": 0.8766666666666667,
+          "ci95": [
+            0.84,
+            0.9133333333333333
+          ]
+        },
+        "nfe512": {
+          "rate": 0.8255555555555556,
+          "ci95": [
+            0.7866666666666666,
+            0.8633333333333333
+          ]
+        },
+        "nfe1024": {
+          "rate": 0.8766666666666667,
+          "ci95": [
+            0.84,
+            0.9133333333333333
+          ]
+        }
+      },
+      "per_seed": {
+        "0": {
+          "correct": 222,
+          "samples": 300,
+          "accuracy": 0.74,
+          "parse_rate": 0.98,
+          "seconds": 3039.96
+        },
+        "1": {
+          "correct": 217,
+          "samples": 300,
+          "accuracy": 0.7233333333333334,
+          "parse_rate": 0.99,
+          "seconds": 3016.01
+        },
+        "2": {
+          "correct": 228,
+          "samples": 300,
+          "accuracy": 0.76,
+          "parse_rate": 0.9833333333333333,
+          "seconds": 3001.08
+        },
+        "3": {
+          "correct": 225,
+          "samples": 300,
+          "accuracy": 0.75,
+          "parse_rate": 0.9866666666666667,
+          "seconds": 3026.2
+        }
+      }
+    },
+    "TLC": {
+      "correct": 690,
+      "samples": 1200,
+      "nfe_per_sample": 256,
+      "total_model_nfe": 307200,
+      "parse_rate": 0.9833333333333333,
+      "missing_answer": 5,
+      "unparseable_answer": 15,
+      "incorrect_parsed_answer": 490,
+      "mean_distinct_correct_reasonings_per_question": 2.256666666666667,
+      "verifier_calls": 0,
+      "mean_verifier_calls_per_sample": 0.0,
+      "seconds": 12031.53,
+      "mean_seconds_per_sample": 10.026,
+      "minutes_per_seed": 50.13,
+      "budget_512_samples": 2,
+      "budget_1024_samples": 4,
+      "metrics_with_ci95": {
+        "pass@1": {
+          "rate": 0.575,
+          "ci95": [
+            0.5333333333333333,
+            0.6158333333333333
+          ]
+        },
+        "pass@2": {
+          "rate": 0.7261111111111112,
+          "ci95": [
+            0.6833333333333333,
+            0.7661111111111112
+          ]
+        },
+        "pass@3": {
+          "rate": 0.7983333333333333,
+          "ci95": [
+            0.7558333333333334,
+            0.8366666666666667
+          ]
+        },
+        "pass@4": {
+          "rate": 0.8433333333333334,
+          "ci95": [
+            0.8,
+            0.8833333333333333
+          ]
+        },
+        "nfe512": {
+          "rate": 0.7261111111111112,
+          "ci95": [
+            0.6833333333333333,
+            0.7661111111111112
+          ]
+        },
+        "nfe1024": {
+          "rate": 0.8433333333333334,
+          "ci95": [
+            0.8,
+            0.8833333333333333
+          ]
+        }
+      },
+      "per_seed": {
+        "0": {
+          "correct": 160,
+          "samples": 300,
+          "accuracy": 0.5333333333333333,
+          "parse_rate": 0.9866666666666667,
+          "seconds": 3027.82
+        },
+        "1": {
+          "correct": 158,
+          "samples": 300,
+          "accuracy": 0.5266666666666666,
+          "parse_rate": 0.9833333333333333,
+          "seconds": 3002.1
+        },
+        "2": {
+          "correct": 175,
+          "samples": 300,
+          "accuracy": 0.5833333333333334,
+          "parse_rate": 0.98,
+          "seconds": 2988.25
+        },
+        "3": {
+          "correct": 197,
+          "samples": 300,
+          "accuracy": 0.6566666666666666,
+          "parse_rate": 0.9833333333333333,
+          "seconds": 3013.37
+        }
+      }
+    },
+    "ReMDM-Loop": {
+      "correct": 917,
+      "samples": 1200,
+      "nfe_per_sample": 512,
+      "total_model_nfe": 614400,
+      "parse_rate": 0.9891666666666666,
+      "missing_answer": 6,
+      "unparseable_answer": 7,
+      "incorrect_parsed_answer": 270,
+      "mean_distinct_correct_reasonings_per_question": 2.6633333333333336,
+      "verifier_calls": 0,
+      "mean_verifier_calls_per_sample": 0.0,
+      "seconds": 23248.88,
+      "mean_seconds_per_sample": 19.374,
+      "minutes_per_seed": 96.87,
+      "budget_512_samples": 1,
+      "budget_1024_samples": 2,
+      "metrics_with_ci95": {
+        "pass@1": {
+          "rate": 0.7641666666666667,
+          "ci95": [
+            0.7233333333333334,
+            0.8033333333333333
+          ]
+        },
+        "pass@2": {
+          "rate": 0.8355555555555556,
+          "ci95": [
+            0.7983194444444444,
+            0.8705555555555556
+          ]
+        },
+        "pass@3": {
+          "rate": 0.87,
+          "ci95": [
+            0.8333333333333334,
+            0.9041666666666667
+          ]
+        },
+        "pass@4": {
+          "rate": 0.89,
+          "ci95": [
+            0.8533333333333334,
+            0.9233333333333333
+          ]
+        },
+        "nfe512": {
+          "rate": 0.7641666666666667,
+          "ci95": [
+            0.7233333333333334,
+            0.8033333333333333
+          ]
+        },
+        "nfe1024": {
+          "rate": 0.8355555555555556,
+          "ci95": [
+            0.7983194444444444,
+            0.8705555555555556
+          ]
+        }
+      },
+      "per_seed": {
+        "0": {
+          "correct": 229,
+          "samples": 300,
+          "accuracy": 0.7633333333333333,
+          "parse_rate": 0.9933333333333333,
+          "seconds": 5852.83
+        },
+        "1": {
+          "correct": 225,
+          "samples": 300,
+          "accuracy": 0.75,
+          "parse_rate": 0.99,
+          "seconds": 5799.39
+        },
+        "2": {
+          "correct": 230,
+          "samples": 300,
+          "accuracy": 0.7666666666666667,
+          "parse_rate": 0.9833333333333333,
+          "seconds": 5770.98
+        },
+        "3": {
+          "correct": 233,
+          "samples": 300,
+          "accuracy": 0.7766666666666666,
+          "parse_rate": 0.99,
+          "seconds": 5825.68
+        }
+      }
+    },
+    "VGB": {
+      "correct": 648,
+      "samples": 1200,
+      "nfe_per_sample": 256,
+      "total_model_nfe": 307200,
+      "parse_rate": 0.92,
+      "missing_answer": 72,
+      "unparseable_answer": 24,
+      "incorrect_parsed_answer": 456,
+      "mean_distinct_correct_reasonings_per_question": 2.08,
+      "verifier_calls": 453186,
+      "mean_verifier_calls_per_sample": 377.655,
+      "seconds": 12396.33,
+      "mean_seconds_per_sample": 10.33,
+      "minutes_per_seed": 51.65,
+      "budget_512_samples": 2,
+      "budget_1024_samples": 4,
+      "metrics_with_ci95": {
+        "pass@1": {
+          "rate": 0.54,
+          "ci95": [
+            0.5,
+            0.58
+          ]
+        },
+        "pass@2": {
+          "rate": 0.7022222222222222,
+          "ci95": [
+            0.66,
+            0.7427777777777778
+          ]
+        },
+        "pass@3": {
+          "rate": 0.7783333333333333,
+          "ci95": [
+            0.7358333333333333,
+            0.8183333333333334
+          ]
+        },
+        "pass@4": {
+          "rate": 0.83,
+          "ci95": [
+            0.7866666666666666,
+            0.87
+          ]
+        },
+        "nfe512": {
+          "rate": 0.7022222222222222,
+          "ci95": [
+            0.66,
+            0.7427777777777778
+          ]
+        },
+        "nfe1024": {
+          "rate": 0.83,
+          "ci95": [
+            0.7866666666666666,
+            0.87
+          ]
+        }
+      },
+      "per_seed": {
+        "0": {
+          "correct": 161,
+          "samples": 300,
+          "accuracy": 0.5366666666666666,
+          "parse_rate": 0.9266666666666666,
+          "seconds": 3081.88
+        },
+        "1": {
+          "correct": 150,
+          "samples": 300,
+          "accuracy": 0.5,
+          "parse_rate": 0.9066666666666666,
+          "seconds": 3112.85
+        },
+        "2": {
+          "correct": 172,
+          "samples": 300,
+          "accuracy": 0.5733333333333334,
+          "parse_rate": 0.9433333333333334,
+          "seconds": 3086.43
+        },
+        "3": {
+          "correct": 165,
+          "samples": 300,
+          "accuracy": 0.55,
+          "parse_rate": 0.9033333333333333,
+          "seconds": 3115.17
+        }
+      }
+    },
+    "VGB-Momentum": {
+      "correct": 758,
+      "samples": 1200,
+      "nfe_per_sample": 256,
+      "total_model_nfe": 307200,
+      "parse_rate": 0.9741666666666666,
+      "missing_answer": 13,
+      "unparseable_answer": 18,
+      "incorrect_parsed_answer": 411,
+      "mean_distinct_correct_reasonings_per_question": 2.43,
+      "verifier_calls": 381955,
+      "mean_verifier_calls_per_sample": 318.29583333333335,
+      "seconds": 12311.32,
+      "mean_seconds_per_sample": 10.259,
+      "minutes_per_seed": 51.3,
+      "budget_512_samples": 2,
+      "budget_1024_samples": 4,
+      "metrics_with_ci95": {
+        "pass@1": {
+          "rate": 0.6316666666666667,
+          "ci95": [
+            0.5916666666666667,
+            0.6716666666666666
+          ]
+        },
+        "pass@2": {
+          "rate": 0.7755555555555556,
+          "ci95": [
+            0.735,
+            0.8133333333333334
+          ]
+        },
+        "pass@3": {
+          "rate": 0.835,
+          "ci95": [
+            0.795,
+            0.8716666666666667
+          ]
+        },
+        "pass@4": {
+          "rate": 0.8666666666666667,
+          "ci95": [
+            0.8266666666666667,
+            0.9033333333333333
+          ]
+        },
+        "nfe512": {
+          "rate": 0.7755555555555556,
+          "ci95": [
+            0.735,
+            0.8133333333333334
+          ]
+        },
+        "nfe1024": {
+          "rate": 0.8666666666666667,
+          "ci95": [
+            0.8266666666666667,
+            0.9033333333333333
+          ]
+        }
+      },
+      "per_seed": {
+        "0": {
+          "correct": 184,
+          "samples": 300,
+          "accuracy": 0.6133333333333333,
+          "parse_rate": 0.9666666666666667,
+          "seconds": 3068.37
+        },
+        "1": {
+          "correct": 190,
+          "samples": 300,
+          "accuracy": 0.6333333333333333,
+          "parse_rate": 0.9833333333333333,
+          "seconds": 3087.49
+        },
+        "2": {
+          "correct": 196,
+          "samples": 300,
+          "accuracy": 0.6533333333333333,
+          "parse_rate": 0.9833333333333333,
+          "seconds": 3071.52
+        },
+        "3": {
+          "correct": 188,
+          "samples": 300,
+          "accuracy": 0.6266666666666667,
+          "parse_rate": 0.9633333333333334,
+          "seconds": 3083.94
+        }
+      }
+    }
+  },
+  "paired_bootstrap_vs_base": {
+    "TLC_vs_Base": {
+      "pass@1": {
+        "diff": -0.16833333333333333,
+        "ci95": [
+          -0.20252083333333332,
+          -0.13583333333333333
+        ]
+      },
+      "pass@2": {
+        "diff": -0.09944444444444445,
+        "ci95": [
+          -0.13333333333333333,
+          -0.06666666666666667
+        ]
+      },
+      "pass@4": {
+        "diff": -0.03333333333333333,
+        "ci95": [
+          -0.07333333333333333,
+          0.006666666666666667
+        ]
+      },
+      "nfe512": {
+        "diff": -0.09944444444444445,
+        "ci95": [
+          -0.13333333333333333,
+          -0.06666666666666667
+        ]
+      },
+      "nfe1024": {
+        "diff": -0.03333333333333333,
+        "ci95": [
+          -0.07333333333333333,
+          0.006666666666666667
+        ]
+      }
+    },
+    "ReMDM-Loop_vs_Base": {
+      "pass@1": {
+        "diff": 0.020833333333333332,
+        "ci95": [
+          0.0,
+          0.041666666666666664
+        ]
+      },
+      "pass@2": {
+        "diff": 0.010000000000000002,
+        "ci95": [
+          -0.012222222222222223,
+          0.03166666666666667
+        ]
+      },
+      "pass@4": {
+        "diff": 0.013333333333333334,
+        "ci95": [
+          -0.013333333333333334,
+          0.04
+        ]
+      },
+      "nfe512": {
+        "diff": -0.061388888888888896,
+        "ci95": [
+          -0.08583333333333334,
+          -0.03861111111111111
+        ]
+      },
+      "nfe1024": {
+        "diff": -0.041111111111111105,
+        "ci95": [
+          -0.06888888888888887,
+          -0.01555555555555555
+        ]
+      }
+    },
+    "VGB_vs_Base": {
+      "pass@1": {
+        "diff": -0.20333333333333334,
+        "ci95": [
+          -0.23583333333333334,
+          -0.17083333333333334
+        ]
+      },
+      "pass@2": {
+        "diff": -0.12333333333333334,
+        "ci95": [
+          -0.1577777777777778,
+          -0.09
+        ]
+      },
+      "pass@4": {
+        "diff": -0.04666666666666667,
+        "ci95": [
+          -0.08666666666666667,
+          -0.01
+        ]
+      },
+      "nfe512": {
+        "diff": -0.12333333333333334,
+        "ci95": [
+          -0.1577777777777778,
+          -0.09
+        ]
+      },
+      "nfe1024": {
+        "diff": -0.04666666666666667,
+        "ci95": [
+          -0.08666666666666667,
+          -0.01
+        ]
+      }
+    },
+    "VGB-Momentum_vs_Base": {
+      "pass@1": {
+        "diff": -0.11166666666666666,
+        "ci95": [
+          -0.14083333333333334,
+          -0.0825
+        ]
+      },
+      "pass@2": {
+        "diff": -0.05,
+        "ci95": [
+          -0.08055555555555555,
+          -0.02111111111111111
+        ]
+      },
+      "pass@4": {
+        "diff": -0.01,
+        "ci95": [
+          -0.043333333333333335,
+          0.023333333333333334
+        ]
+      },
+      "nfe512": {
+        "diff": -0.05,
+        "ci95": [
+          -0.08055555555555555,
+          -0.02111111111111111
+        ]
+      },
+      "nfe1024": {
+        "diff": -0.01,
+        "ci95": [
+          -0.043333333333333335,
+          0.023333333333333334
+        ]
+      }
+    }
+  },
+  "paired_bootstrap_extra": {
+    "VGB-Momentum_vs_VGB": {
+      "pass@1": {
+        "diff": 0.09166666666666666,
+        "ci95": [
+          0.058333333333333334,
+          0.125
+        ]
+      },
+      "pass@2": {
+        "diff": 0.07333333333333333,
+        "ci95": [
+          0.03944444444444445,
+          0.10722222222222222
+        ]
+      },
+      "pass@4": {
+        "diff": 0.03666666666666667,
+        "ci95": [
+          -0.0033333333333333335,
+          0.08
+        ]
+      },
+      "nfe1024": {
+        "diff": 0.03666666666666667,
+        "ci95": [
+          -0.0033333333333333335,
+          0.08
+        ]
+      }
+    },
+    "VGB-Momentum_vs_TLC": {
+      "pass@1": {
+        "diff": 0.056666666666666664,
+        "ci95": [
+          0.023333333333333334,
+          0.09083333333333334
+        ]
+      },
+      "pass@2": {
+        "diff": 0.049444444444444444,
+        "ci95": [
+          0.014444444444444447,
+          0.08555555555555557
+        ]
+      },
+      "pass@4": {
+        "diff": 0.023333333333333334,
+        "ci95": [
+          -0.02,
+          0.06666666666666667
+        ]
+      },
+      "nfe1024": {
+        "diff": 0.023333333333333334,
+        "ci95": [
+          -0.02,
+          0.06666666666666667
+        ]
+      }
+    },
+    "ReMDM-Loop_vs_Base_equal_1024nfe": {
+      "diff": -0.041111111111111105,
+      "ci95": [
+        -0.06888888888888887,
+        -0.01555555555555555
+      ]
+    }
+  },
+  "base_vs_instruct_4seeds": {
+    "Base": {
+      "base_pass1": 0.7433333333333333,
+      "instruct_pass1": 0.7925,
+      "delta_pass1_base_minus_instruct": -0.04916666666666669,
+      "base_pass4": 0.8766666666666667,
+      "instruct_pass4": 0.9133333333333333,
+      "delta_pass4_base_minus_instruct": -0.036666666666666625
+    },
+    "TLC": {
+      "base_pass1": 0.575,
+      "instruct_pass1": 0.7308333333333333,
+      "delta_pass1_base_minus_instruct": -0.15583333333333338,
+      "base_pass4": 0.8433333333333334,
+      "instruct_pass4": 0.93,
+      "delta_pass4_base_minus_instruct": -0.08666666666666667
+    },
+    "ReMDM-Loop": {
+      "base_pass1": 0.7641666666666667,
+      "instruct_pass1": 0.7991666666666667,
+      "delta_pass1_base_minus_instruct": -0.03500000000000003,
+      "base_pass4": 0.89,
+      "instruct_pass4": 0.93,
+      "delta_pass4_base_minus_instruct": -0.040000000000000036
+    },
+    "VGB": {
+      "base_pass1": 0.54,
+      "instruct_pass1": 0.7375,
+      "delta_pass1_base_minus_instruct": -0.1975,
+      "base_pass4": 0.83,
+      "instruct_pass4": 0.93,
+      "delta_pass4_base_minus_instruct": -0.10000000000000009
+    },
+    "VGB-Momentum": {
+      "base_pass1": 0.6316666666666667,
+      "instruct_pass1": 0.7933333333333333,
+      "delta_pass1_base_minus_instruct": -0.16166666666666663,
+      "base_pass4": 0.8666666666666667,
+      "instruct_pass4": 0.94,
+      "delta_pass4_base_minus_instruct": -0.07333333333333325
+    }
+  }
+}

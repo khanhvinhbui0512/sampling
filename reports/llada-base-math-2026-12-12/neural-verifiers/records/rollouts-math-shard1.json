@@ -1,0 +1,33 @@
+{
+  "profile": "teleport",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "math": 8
+  },
+  "submitted_at_utc": "2026-12-13T17:21:51.084769+00:00",
+  "mode": "collect_rollouts",
+  "dataset": "math",
+  "rollout_output": "outputs/text/llada-base-math-2026-12-12/neural-verifiers/rollouts/math-rollouts-shard1.json",
+  "rollout_start": 48,
+  "rollout_count": 48,
+  "seeds": [
+    0,
+    1
+  ],
+  "batch_size": 16,
+  "worker": "collect_rollouts",
+  "attempt_id": "526281d0f9704d00a220b4d564e0c378",
+  "timeout_minutes": 95,
+  "requested_timeout_minutes": 95,
+  "startup_margin_minutes": 5,
+  "gpu_spent_before_usd": 9.52371461,
+  "monthly_compute_spent_before_usd": 11.51019823,
+  "monthly_credits_left_before_usd": 18.48980177,
+  "gpu_ceiling_with_margin_usd": 18.21753156333333,
+  "gpu_hour_rate_usd": 3.39,
+  "container_hour_rate_usd": 4.0244,
+  "billing_start": "2026-12-01",
+  "timeout_seconds": 5700,
+  "startup_margin_seconds": 300,
+  "call_id": "fc-01M9R6T0NPFD8KJ9Q79SJHBK7C"
+}

@@ -1,0 +1,8 @@
+{
+  "call_id": "fc-01M9NKW4HB4PF5PPGN141QZGBH",
+  "profile": "lmc-attention",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "gsm8k": 8
+  }
+}

@@ -144,8 +144,9 @@ class QM9MdlmHarness:
         return self.tokenizer.decode([int(x) for x in state])
 
     @torch.no_grad()
-    def denoise_logits(self, input_ids, time=None):
+    def denoise_logits(self, input_ids, time=None, prompts=None):
         """Raw denoiser predictions at a schedule time or the current mask ratio."""
+        del prompts
         xt = torch.as_tensor(input_ids, dtype=torch.long, device=self.device)
         if time is None:
             ratio = xt.eq(self.mask_id).float().mean(dim=-1)

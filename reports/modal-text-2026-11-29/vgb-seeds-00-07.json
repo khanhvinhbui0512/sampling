@@ -1,0 +1,64 @@
+{
+  "protocol": "Shared LLaDA-8B-Instruct/GSM8K paper protocol",
+  "questions": 300,
+  "samples_per_question": 8,
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "methods": {
+    "VGB": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.7266666666666667,
+          "bootstrap_95": [
+            0.6933333333333334,
+            0.7591666666666667
+          ]
+        },
+        "2": {
+          "rate": 0.8577380952380952,
+          "bootstrap_95": [
+            0.8275,
+            0.886547619047619
+          ]
+        },
+        "4": {
+          "rate": 0.922952380952381,
+          "bootstrap_95": [
+            0.8981904761904762,
+            0.9458095238095238
+          ]
+        },
+        "5": {
+          "rate": 0.9377380952380951,
+          "bootstrap_95": [
+            0.9144047619047618,
+            0.959047619047619
+          ]
+        },
+        "8": {
+          "rate": 0.9633333333333334,
+          "bootstrap_95": [
+            0.94,
+            0.9833333333333333
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 256.0,
+      "total_verifier_calls": 827262,
+      "mean_verifier_calls_per_sample": 344.6925,
+      "mean_wall_seconds_per_sample": 9.235733865754591,
+      "mean_distinct_correct_reasonings_per_question": 5.8,
+      "correct_samples": 1744,
+      "total_samples": 2400
+    }
+  },
+  "comparisons_vs_base": {}
+}

@@ -1,0 +1,44 @@
+{
+  "checked_at_utc": "2026-11-27T01:25:00.532362+00:00",
+  "modal_profile": "rlwithnam",
+  "modal_output_dir": "outputs/text/shared-gsm8k-300x64-rlwithnam-2026-11-27",
+  "planned": {
+    "questions": 300,
+    "samples_per_question": 64,
+    "methods": [
+      "Base",
+      "TLC",
+      "ReMDM-Loop"
+    ]
+  },
+  "status": "blocked: Modal reports workspace disabled; new function calls are rejected",
+  "base_partial": {
+    "complete_seeds": [
+      0,
+      1,
+      2,
+      4,
+      5,
+      6,
+      8,
+      9,
+      10,
+      12,
+      13,
+      14
+    ],
+    "seed_count": 12,
+    "correct_samples": 2854,
+    "total_samples": 3600,
+    "pass_at_1": 0.7927777777777778,
+    "pass_at_4_from_available_seeds": 0.9183299663299664,
+    "mean_nfe_per_sample": 256
+  },
+  "tlc_complete_seeds": 0,
+  "remdm_loop_complete_seeds": 0,
+  "paper_base_reference_64_seeds": {
+    "pass_at_1": 0.788,
+    "pass_at_4": 0.919
+  },
+  "official_answer_extractor": "https://github.com/metodj/2-temps-dLLM/blob/23e6d8831c7e81fa98365ebfc4fe123a43280230/common/parsing/parse_and_get_acc.py"
+}

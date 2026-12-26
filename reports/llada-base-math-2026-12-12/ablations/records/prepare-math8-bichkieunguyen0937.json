@@ -1,0 +1,12 @@
+{
+  "profile": "bichkieunguyen0937",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "math": 8
+  },
+  "submitted_at_utc": "2026-12-15T12:04:02.689790+00:00",
+  "mode": "prepare",
+  "train_verifier": false,
+  "cache_neural_backbone": false,
+  "call_id": "fc-01M9WSD83CZKF3QVJT7MAC3VZ3"
+}

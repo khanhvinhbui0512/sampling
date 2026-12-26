@@ -1,0 +1,91 @@
+{
+  "protocol": "llada-8b-base-paired-math-v1",
+  "model": "GSAI-ML/LLaDA-8B-Base",
+  "revision": "0f2787f2d87eac5eed8a087d5ecd24277e6255b2",
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "benchmarks": {
+    "gsm8k": {
+      "questions": 8,
+      "nfe_budget_per_question": 1024,
+      "methods": {
+        "VGB": {
+          "pass_at_k": {
+            "1": 0.53125,
+            "2": 0.6741071428571429,
+            "4": 0.7946428571428572,
+            "5": 0.8236607142857143,
+            "8": 0.875
+          },
+          "correct": 34,
+          "samples": 64,
+          "parse_rate": 0.90625,
+          "missing_answer": 4,
+          "unparseable_answer": 2,
+          "incorrect_parsed_answer": 24,
+          "correct_draws_by_question": {
+            "gsm8k-677": 3,
+            "gsm8k-1046": 0,
+            "gsm8k-610": 5,
+            "gsm8k-49": 6,
+            "gsm8k-1284": 1,
+            "gsm8k-486": 8,
+            "gsm8k-548": 8,
+            "gsm8k-939": 3
+          },
+          "mean_distinct_correct_reasonings_per_question": 4.25,
+          "nfe_per_sample": 256,
+          "total_model_nfe": 16384,
+          "verifier_calls": 24192,
+          "seconds": 794.0078890670003,
+          "budget_matched": {
+            "samples": 4,
+            "pass_rate": 0.7946428571428572
+          }
+        },
+        "VGB-Momentum": {
+          "pass_at_k": {
+            "1": 0.703125,
+            "2": 0.8482142857142857,
+            "4": 0.9339285714285714,
+            "5": 0.953125,
+            "8": 1.0
+          },
+          "correct": 45,
+          "samples": 64,
+          "parse_rate": 0.953125,
+          "missing_answer": 3,
+          "unparseable_answer": 0,
+          "incorrect_parsed_answer": 16,
+          "correct_draws_by_question": {
+            "gsm8k-677": 4,
+            "gsm8k-1046": 1,
+            "gsm8k-610": 6,
+            "gsm8k-49": 7,
+            "gsm8k-1284": 4,
+            "gsm8k-486": 8,
+            "gsm8k-548": 8,
+            "gsm8k-939": 7
+          },
+          "mean_distinct_correct_reasonings_per_question": 5.625,
+          "nfe_per_sample": 256,
+          "total_model_nfe": 16384,
+          "verifier_calls": 21529,
+          "seconds": 724.4300930179995,
+          "budget_matched": {
+            "samples": 4,
+            "pass_rate": 0.9339285714285714
+          }
+        }
+      }
+    }
+  }
+}

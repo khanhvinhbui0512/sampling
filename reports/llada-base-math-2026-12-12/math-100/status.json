@@ -1,0 +1,496 @@
+{
+  "updated_at_utc": "2026-12-16T04:28:02+00:00",
+  "dataset": "math:100",
+  "model": "GSAI-ML/LLaDA-8B-Base",
+  "revision": "0f2787f2d87eac5eed8a087d5ecd24277e6255b2",
+  "protocol": "llada-8b-base-paired-math-v1",
+  "completed_seeds": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "total_generations": 2000,
+  "verifier": {
+    "path": "reports/llada-base-math-2026-12-12/logistic-v2/math-logistic-v2.json",
+    "sha256": "6edc12aa0e31b8f3dfcd34c8f51d4bd6edc6be3ec4274b2cc976e1e0775193fd"
+  },
+  "artifacts": {
+    "results_1024nfe": "results-seeds-0-3-1024nfe.json",
+    "results_2048nfe": "results-seeds-0-3-2048nfe.json",
+    "analysis": "analysis-seeds-0-3.json",
+    "raw_dir": "raw/math-100"
+  },
+  "modal_billing_2026_12": {
+    "total_used_usd": 107.24,
+    "total_left_usd": 12.76,
+    "total_billed_usd": 0.0,
+    "total_active_tasks": 0,
+    "workspaces": [
+      {
+        "profile": "neuraltangent",
+        "active_tasks": 0,
+        "credits_used_usd": 27.03,
+        "credits_left_usd": 2.97,
+        "billed_cost_usd": 0.0
+      },
+      {
+        "profile": "aopssearch1",
+        "active_tasks": 0,
+        "credits_used_usd": 26.08,
+        "credits_left_usd": 3.92,
+        "billed_cost_usd": 0.0
+      },
+      {
+        "profile": "conversationlaws",
+        "active_tasks": 0,
+        "credits_used_usd": 27.56,
+        "credits_left_usd": 2.44,
+        "billed_cost_usd": 0.0
+      },
+      {
+        "profile": "convexrefomulation",
+        "active_tasks": 0,
+        "credits_used_usd": 26.57,
+        "credits_left_usd": 3.43,
+        "billed_cost_usd": 0.0
+      }
+    ]
+  },
+  "dispatch_records": [
+    {
+      "file": "records/math100-seed-00-base-tlc-auto01.json",
+      "profile": "neuraltangent",
+      "mode": "evaluate",
+      "seeds": [
+        0
+      ],
+      "methods": [
+        "Base",
+        "TLC"
+      ],
+      "call_id": "fc-01M9XA0BSYARDY4SM9DSH3QR6H",
+      "submitted_at_utc": "2026-12-15T16:53:56.236117+00:00"
+    },
+    {
+      "file": "records/math100-seed-00-base-tlc-auto02.json",
+      "profile": "neuraltangent",
+      "mode": "evaluate",
+      "seeds": [
+        0
+      ],
+      "methods": [
+        "Base",
+        "TLC"
+      ],
+      "call_id": "fc-01M9XAH5T1GM0P1TWNZPB4S1W5",
+      "submitted_at_utc": "2026-12-15T17:03:06.841454+00:00"
+    },
+    {
+      "file": "records/math100-seed-00-base-tlc-auto03.json",
+      "profile": "neuraltangent",
+      "mode": "evaluate",
+      "seeds": [
+        0
+      ],
+      "methods": [
+        "Base",
+        "TLC"
+      ],
+      "call_id": "fc-01M9XB8M5JJMQZ9BQ9QPE9F6CJ",
+      "submitted_at_utc": "2026-12-15T17:15:55.573115+00:00"
+    },
+    {
+      "file": "records/math100-seed-00-base-tlc-auto04.json",
+      "profile": "neuraltangent",
+      "mode": "evaluate",
+      "seeds": [
+        0
+      ],
+      "methods": [
+        "Base",
+        "TLC"
+      ],
+      "call_id": "fc-01M9XC1HCHVW1FNN693A0QT0D6",
+      "submitted_at_utc": "2026-12-15T17:29:31.553108+00:00"
+    },
+    {
+      "file": "records/math100-seed-00-base-tlc-resume.json",
+      "profile": "neuraltangent",
+      "mode": "evaluate",
+      "seeds": [
+        0
+      ],
+      "methods": [
+        "Base",
+        "TLC"
+      ],
+      "call_id": "fc-01M9X88NNABF9RW3VCK2YQTVAY",
+      "submitted_at_utc": "2026-12-15T16:23:32.069477+00:00"
+    },
+    {
+      "file": "records/math100-seed-00-base-tlc.json",
+      "profile": "neuraltangent",
+      "mode": "evaluate",
+      "seeds": [
+        0
+      ],
+      "methods": [
+        "Base",
+        "TLC"
+      ],
+      "call_id": "fc-01M9WYNMZ6NATAJ0STNQ4BRVM7",
+      "submitted_at_utc": "2026-12-15T13:35:49.289746+00:00"
+    },
+    {
+      "file": "records/math100-seed-00-remdm-auto01.json",
+      "profile": "aopssearch1",
+      "mode": "evaluate",
+      "seeds": [
+        0
+      ],
+      "methods": [
+        "ReMDM-Loop"
+      ],
+      "call_id": "fc-01M9XAHY0NY8BQVC02143A31QG",
+      "submitted_at_utc": "2026-12-15T17:03:31.482395+00:00"
+    },
+    {
+      "file": "records/math100-seed-00-remdm-auto02.json",
+      "profile": "aopssearch1",
+      "mode": "evaluate",
+      "seeds": [
+        0
+      ],
+      "methods": [
+        "ReMDM-Loop"
+      ],
+      "call_id": "fc-01M9XB71B816V7PKYEJJJTJJVP",
+      "submitted_at_utc": "2026-12-15T17:15:02.972095+00:00"
+    },
+    {
+      "file": "records/math100-seed-00-remdm-resume.json",
+      "profile": "aopssearch1",
+      "mode": "evaluate",
+      "seeds": [
+        0
+      ],
+      "methods": [
+        "ReMDM-Loop"
+      ],
+      "call_id": "fc-01M9X88NX43Y56VWMBYYQEJPHR",
+      "submitted_at_utc": "2026-12-15T16:23:32.069167+00:00"
+    },
+    {
+      "file": "records/math100-seed-00-remdm.json",
+      "profile": "aopssearch1",
+      "mode": "evaluate",
+      "seeds": [
+        0
+      ],
+      "methods": [
+        "ReMDM-Loop"
+      ],
+      "call_id": "fc-01M9WYNMZH2GBTTDG2AG124VV0",
+      "submitted_at_utc": "2026-12-15T13:35:49.289685+00:00"
+    },
+    {
+      "file": "records/math100-seed-00-vgb-auto01.json",
+      "profile": "conversationlaws",
+      "mode": "evaluate",
+      "seeds": [
+        0
+      ],
+      "methods": [
+        "VGB",
+        "VGB-Momentum"
+      ],
+      "call_id": "fc-01M9XB9CP70235WW2DZDE1BP81",
+      "submitted_at_utc": "2026-12-15T17:16:20.265894+00:00"
+    },
+    {
+      "file": "records/math100-seed-00-vgb-auto02.json",
+      "profile": "conversationlaws",
+      "mode": "evaluate",
+      "seeds": [
+        0
+      ],
+      "methods": [
+        "VGB",
+        "VGB-Momentum"
+      ],
+      "call_id": "fc-01M9XCRXT1XZT7HWPPJAQE344Y",
+      "submitted_at_utc": "2026-12-15T17:42:17.416197+00:00"
+    },
+    {
+      "file": "records/math100-seed-00-vgb-auto03.json",
+      "profile": "conversationlaws",
+      "mode": "evaluate",
+      "seeds": [
+        0
+      ],
+      "methods": [
+        "VGB",
+        "VGB-Momentum"
+      ],
+      "call_id": "fc-01M9XD413FPN5RQSYDFY6NKG1G",
+      "submitted_at_utc": "2026-12-15T17:48:21.575658+00:00"
+    },
+    {
+      "file": "records/math100-seed-00-vgb-resume.json",
+      "profile": "conversationlaws",
+      "mode": "evaluate",
+      "seeds": [
+        0
+      ],
+      "methods": [
+        "VGB",
+        "VGB-Momentum"
+      ],
+      "call_id": "fc-01M9X88NW744TER82W353XA2DT",
+      "submitted_at_utc": "2026-12-15T16:23:32.073414+00:00"
+    },
+    {
+      "file": "records/math100-seed-00-vgb-resume2.json",
+      "profile": "conversationlaws",
+      "mode": "evaluate",
+      "seeds": [
+        0
+      ],
+      "methods": [
+        "VGB",
+        "VGB-Momentum"
+      ],
+      "call_id": "fc-01M9X9Q9BMECC72ABDN03BWQ02",
+      "submitted_at_utc": "2026-12-15T16:48:59.241702+00:00"
+    },
+    {
+      "file": "records/math100-seed-00-vgb.json",
+      "profile": "conversationlaws",
+      "mode": "evaluate",
+      "seeds": [
+        0
+      ],
+      "methods": [
+        "VGB",
+        "VGB-Momentum"
+      ],
+      "call_id": "fc-01M9WYNMWAHZ3WP8GBD9CH61QF",
+      "submitted_at_utc": "2026-12-15T13:35:49.289647+00:00"
+    },
+    {
+      "file": "records/math100-seed-01-base-tlc-auto01.json",
+      "profile": "neuraltangent",
+      "mode": "evaluate",
+      "seeds": [
+        1
+      ],
+      "methods": [
+        "Base",
+        "TLC"
+      ],
+      "call_id": "fc-01M9XH58BFEG9CENG5HX8MN7CW",
+      "submitted_at_utc": "2026-12-15T18:58:57.319147+00:00"
+    },
+    {
+      "file": "records/math100-seed-01-remdm-auto01.json",
+      "profile": "aopssearch1",
+      "mode": "evaluate",
+      "seeds": [
+        1
+      ],
+      "methods": [
+        "ReMDM-Loop"
+      ],
+      "call_id": "fc-01M9XH58HQHRRK2A10HJVVSZ0N",
+      "submitted_at_utc": "2026-12-15T18:58:57.354249+00:00"
+    },
+    {
+      "file": "records/math100-seed-01-vgb.json",
+      "profile": "convexrefomulation",
+      "mode": "evaluate",
+      "seeds": [
+        1
+      ],
+      "methods": [
+        "VGB",
+        "VGB-Momentum"
+      ],
+      "call_id": "fc-01M9WYNMXH9Z8PD7967BK2PN4V",
+      "submitted_at_utc": "2026-12-15T13:35:49.289698+00:00"
+    },
+    {
+      "file": "records/math100-seed-02-base-tlc-auto01.json",
+      "profile": "neuraltangent",
+      "mode": "evaluate",
+      "seeds": [
+        2
+      ],
+      "methods": [
+        "Base",
+        "TLC"
+      ],
+      "call_id": "fc-01M9Y9X6K3343WPB9WMZ17QD59",
+      "submitted_at_utc": "2026-12-16T02:11:24.014095+00:00"
+    },
+    {
+      "file": "records/math100-seed-02-remdm-auto01.json",
+      "profile": "aopssearch1",
+      "mode": "evaluate",
+      "seeds": [
+        2
+      ],
+      "methods": [
+        "ReMDM-Loop"
+      ],
+      "call_id": "fc-01M9Y9X6R4HN4RKJ64JBSEJ270",
+      "submitted_at_utc": "2026-12-16T02:11:24.096586+00:00"
+    },
+    {
+      "file": "records/math100-seed-02-vgb-auto01.json",
+      "profile": "convexrefomulation",
+      "mode": "evaluate",
+      "seeds": [
+        2
+      ],
+      "methods": [
+        "VGB",
+        "VGB-Momentum"
+      ],
+      "call_id": "fc-01M9XCTEQ6S55DXXYWG9Q1BWMM",
+      "submitted_at_utc": "2026-12-15T17:43:07.698475+00:00"
+    },
+    {
+      "file": "records/math100-seed-02-vgb-auto02.json",
+      "profile": "convexrefomulation",
+      "mode": "evaluate",
+      "seeds": [
+        2
+      ],
+      "methods": [
+        "VGB",
+        "VGB-Momentum"
+      ],
+      "call_id": "fc-01M9XD3VHK4CW30C1WTS9JRDRW",
+      "submitted_at_utc": "2026-12-15T17:48:15.196081+00:00"
+    },
+    {
+      "file": "records/math100-seed-02-vgb-resume.json",
+      "profile": "convexrefomulation",
+      "mode": "evaluate",
+      "seeds": [
+        2
+      ],
+      "methods": [
+        "VGB",
+        "VGB-Momentum"
+      ],
+      "call_id": "fc-01M9X9TRSRQEN9EEZA6RFKPF0B",
+      "submitted_at_utc": "2026-12-15T16:50:53.359190+00:00"
+    },
+    {
+      "file": "records/math100-seed-02-vgb.json",
+      "profile": "convexrefomulation",
+      "mode": "evaluate",
+      "seeds": [
+        2
+      ],
+      "methods": [
+        "VGB",
+        "VGB-Momentum"
+      ],
+      "call_id": "fc-01M9X88NW8FYX0M8BDTVZ257RM",
+      "submitted_at_utc": "2026-12-15T16:23:32.069290+00:00"
+    },
+    {
+      "file": "records/math100-seed-03-base-tlc-auto01.json",
+      "profile": "conversationlaws",
+      "mode": "evaluate",
+      "seeds": [
+        3
+      ],
+      "methods": [
+        "Base",
+        "TLC"
+      ],
+      "call_id": "fc-01M9Y9X6R3V2JQPHA00KCT1JMN",
+      "submitted_at_utc": "2026-12-16T02:11:24.014176+00:00"
+    },
+    {
+      "file": "records/math100-seed-03-remdm-auto01.json",
+      "profile": "convexrefomulation",
+      "mode": "evaluate",
+      "seeds": [
+        3
+      ],
+      "methods": [
+        "ReMDM-Loop"
+      ],
+      "call_id": "fc-01M9XH59Y5DS166FJ4P2GR0Z4E",
+      "submitted_at_utc": "2026-12-15T18:58:57.314018+00:00"
+    },
+    {
+      "file": "records/math100-seed-03-remdm-auto02.json",
+      "profile": "convexrefomulation",
+      "mode": "evaluate",
+      "seeds": [
+        3
+      ],
+      "methods": [
+        "ReMDM-Loop"
+      ],
+      "call_id": "fc-01M9XM8C0TNX3ZJCM7FYN84K7N",
+      "submitted_at_utc": "2026-12-15T19:53:03.784625+00:00"
+    },
+    {
+      "file": "records/math100-seed-03-vgb-auto01.json",
+      "profile": "conversationlaws",
+      "mode": "evaluate",
+      "seeds": [
+        3
+      ],
+      "methods": [
+        "VGB",
+        "VGB-Momentum"
+      ],
+      "call_id": "fc-01M9XH587GGZQFA2PDQSCY7BCX",
+      "submitted_at_utc": "2026-12-15T18:58:57.318200+00:00"
+    },
+    {
+      "file": "records/prepare-math100-aopssearch1.json",
+      "profile": "aopssearch1",
+      "mode": "prepare",
+      "seeds": null,
+      "methods": null,
+      "call_id": "fc-01M9WYFR85A9ZZ393F2VRDKFD8",
+      "submitted_at_utc": "2026-12-15T13:32:47.522865+00:00"
+    },
+    {
+      "file": "records/prepare-math100-conversationlaws.json",
+      "profile": "conversationlaws",
+      "mode": "prepare",
+      "seeds": null,
+      "methods": null,
+      "call_id": "fc-01M9WYEBKC5TCTYN4D4R5F64Z3",
+      "submitted_at_utc": "2026-12-15T13:32:01.834793+00:00"
+    },
+    {
+      "file": "records/prepare-math100-convexrefomulation.json",
+      "profile": "convexrefomulation",
+      "mode": "prepare",
+      "seeds": null,
+      "methods": null,
+      "call_id": "fc-01M9WYFG3MC1R8MRCFXW8N22Y9",
+      "submitted_at_utc": "2026-12-15T13:32:39.230210+00:00"
+    },
+    {
+      "file": "records/prepare-math100-neuraltangent.json",
+      "profile": "neuraltangent",
+      "mode": "prepare",
+      "seeds": null,
+      "methods": null,
+      "call_id": "fc-01M9WYF3VP4KFN7FHMM14V5DDT",
+      "submitted_at_utc": "2026-12-15T13:32:26.580495+00:00"
+    }
+  ]
+}

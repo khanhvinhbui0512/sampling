@@ -1,0 +1,29 @@
+{
+  "paper": "ReMDM-loop adapted to the shared GSM8K protocol",
+  "official_code": "https://github.com/metodj/2-temps-dLLM",
+  "official_commit": "23e6d8831c7e81fa98365ebfc4fe123a43280230",
+  "method": "ReMDM-Loop",
+  "questions": 300,
+  "sample_seeds": [
+    4
+  ],
+  "generation_length": 256,
+  "block_length": 32,
+  "token_temperature": 0.8,
+  "position_temperature": null,
+  "command": [
+    "python",
+    "-m",
+    "src.text_generation.shared_paper",
+    "--first-seed",
+    "4",
+    "--seed-count",
+    "1",
+    "--questions",
+    "300",
+    "--output-dir",
+    "/mnt/data2/vinhbk/sampling-25000/outputs/text/shared-gsm8k-300x2-numerical-seeds-04-05-2026-11-29/ReMDM-Loop",
+    "--batch-size",
+    "8"
+  ]
+}

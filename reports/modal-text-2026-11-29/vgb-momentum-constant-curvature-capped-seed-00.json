@@ -1,0 +1,21 @@
+{
+  "profile": "curvature",
+  "app": "sampling-paper-vgb",
+  "call_id": "fc-01M8PDV7CD19S49D832HT1NWJJ",
+  "method": "VGB-Momentum-Constant",
+  "mode": "capped",
+  "seeds": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "questions": 300,
+  "output_dir": "outputs/text/paper-vgb-momentum-constant-300x8-seeds-00-03",
+  "verifier_path": null,
+  "timeout_hours": 5,
+  "gpu_spent_before_usd": 7.11377115,
+  "gpu_hour_rate_usd": 3.03,
+  "gpu_budget_estimate_with_margin_usd": 25.293771149999998,
+  "submitted_at_utc": "2026-11-30T14:30:51.167832+00:00"
+}

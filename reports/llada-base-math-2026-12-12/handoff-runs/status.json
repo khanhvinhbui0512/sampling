@@ -1,0 +1,42 @@
+{
+  "completed_at_utc": "2026-12-13T11:29:41+00:00",
+  "dataset": "math:8",
+  "seeds_completed": [1, 2, 3, 4],
+  "total_monthly_credits_spent_usd": 9.43,
+  "billed_cost_usd": 0.0,
+  "workspaces": {
+    "lmc-transformer": {
+      "seed": 1,
+      "call_id": "fc-01M9QGV4EA633PN0FTW4G867J2",
+      "status": "complete",
+      "credits_used_month_usd": 12.04,
+      "credits_left_month_usd": 17.96,
+      "active_tasks": 0
+    },
+    "optimization": {
+      "seed": 2,
+      "call_id": "fc-01M9QGV4D98N6S12RNXVRDGWQQ",
+      "status": "complete",
+      "credits_used_month_usd": 12.19,
+      "credits_left_month_usd": 17.81,
+      "active_tasks": 0
+    },
+    "curvature": {
+      "seed": 3,
+      "call_id": "fc-01M9QGV4DC8T7PVE6KZVGKKFFR",
+      "status": "complete",
+      "credits_used_month_usd": 12.81,
+      "credits_left_month_usd": 17.19,
+      "active_tasks": 0
+    },
+    "lmc-attention": {
+      "seed": 4,
+      "call_id": "fc-01M9QGV4APYTCCN3S585XJ9A79",
+      "status": "complete",
+      "credits_used_month_usd": 12.69,
+      "credits_left_month_usd": 17.31,
+      "active_tasks": 0
+    }
+  },
+  "metrics": "math8-results-5seeds.json"
+}

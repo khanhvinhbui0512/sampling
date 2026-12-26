@@ -1,0 +1,8 @@
+{
+  "call_id": "fc-01M9N0Q7NHYB26XCT0ARBAM3ZX",
+  "profile": "khanhvinhbui0512",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "gsm8k": 8
+  }
+}

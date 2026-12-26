@@ -1,0 +1,102 @@
+{
+  "Base": {
+    "problems": 100,
+    "samples": 400,
+    "samples_per_problem": 4,
+    "pass_at_1": 0.565,
+    "pass_at_k": 0.67,
+    "valid_outputs": 226,
+    "distinct_valid_reasonings": 191,
+    "distinct_valid_reasonings_per_problem": 1.91,
+    "unique_valid_fraction": 0.8451327433628318,
+    "cost": {
+      "sampler_nfe": 12800,
+      "verifier_model_nfe": 0,
+      "verifier_rollouts": 0,
+      "exact_checks": 400,
+      "total_model_nfe": 12800
+    },
+    "model_nfe_per_output": 32.0,
+    "method": "Base",
+    "checkpoint": "GSAI-ML/LLaDA-8B-Instruct",
+    "seed": 42,
+    "sampling_seconds": 326.827526573,
+    "verifier_access": "none",
+    "sampler_step_cap": 32
+  },
+  "ReMDM": {
+    "problems": 100,
+    "samples": 400,
+    "samples_per_problem": 4,
+    "pass_at_1": 0.385,
+    "pass_at_k": 0.67,
+    "valid_outputs": 154,
+    "distinct_valid_reasonings": 154,
+    "distinct_valid_reasonings_per_problem": 1.54,
+    "unique_valid_fraction": 1.0,
+    "cost": {
+      "sampler_nfe": 12800,
+      "verifier_model_nfe": 0,
+      "verifier_rollouts": 0,
+      "exact_checks": 400,
+      "total_model_nfe": 12800
+    },
+    "model_nfe_per_output": 32.0,
+    "method": "ReMDM",
+    "checkpoint": "GSAI-ML/LLaDA-8B-Instruct",
+    "seed": 42,
+    "sampling_seconds": 303.566540683,
+    "verifier_access": "none",
+    "sampler_step_cap": 32
+  },
+  "Two-Temperatures": {
+    "problems": 100,
+    "samples": 400,
+    "samples_per_problem": 4,
+    "pass_at_1": 0.545,
+    "pass_at_k": 0.74,
+    "valid_outputs": 218,
+    "distinct_valid_reasonings": 215,
+    "distinct_valid_reasonings_per_problem": 2.15,
+    "unique_valid_fraction": 0.9862385321100917,
+    "cost": {
+      "sampler_nfe": 12800,
+      "verifier_model_nfe": 0,
+      "verifier_rollouts": 0,
+      "exact_checks": 400,
+      "total_model_nfe": 12800
+    },
+    "model_nfe_per_output": 32.0,
+    "method": "Two-Temperatures",
+    "checkpoint": "GSAI-ML/LLaDA-8B-Instruct",
+    "seed": 42,
+    "sampling_seconds": 317.01326226799995,
+    "verifier_access": "none",
+    "sampler_step_cap": 32
+  },
+  "VGB": {
+    "problems": 100,
+    "samples": 400,
+    "samples_per_problem": 4,
+    "pass_at_1": 0.5475,
+    "pass_at_k": 0.72,
+    "valid_outputs": 219,
+    "distinct_valid_reasonings": 212,
+    "distinct_valid_reasonings_per_problem": 2.12,
+    "unique_valid_fraction": 0.9680365296803652,
+    "cost": {
+      "sampler_nfe": 12800,
+      "verifier_model_nfe": 65672,
+      "verifier_rollouts": 8209,
+      "exact_checks": 8609,
+      "total_model_nfe": 78472
+    },
+    "model_nfe_per_output": 196.18,
+    "method": "VGB",
+    "checkpoint": "GSAI-ML/LLaDA-8B-Instruct",
+    "seed": 42,
+    "sampling_seconds": 1896.2772761180001,
+    "verifier_access": "ground_truth_answer",
+    "sampler_step_cap": 32
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "checked_at_utc": "2026-12-12T11:40:39.506648+00:00",
+  "workspaces": {
+    "lmc-attention": {
+      "status": "complete",
+      "completed_methods": [
+        "ReMDM-Loop"
+      ]
+    },
+    "lmc-transformer": {
+      "status": "complete",
+      "completed_methods": [
+        "Base",
+        "TLC",
+        "VGB",
+        "VGB-Momentum"
+      ]
+    }
+  }
+}

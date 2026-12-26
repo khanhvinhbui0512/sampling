@@ -1,0 +1,38 @@
+{
+  "profile": "lmc-attention",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "math": 8
+  },
+  "submitted_at_utc": "2026-12-13T10:57:59.533268+00:00",
+  "timeout_minutes": 50,
+  "requested_timeout_minutes": 50,
+  "startup_margin_minutes": 5,
+  "mode": "evaluate",
+  "seeds": [
+    4
+  ],
+  "methods": [
+    "Base",
+    "TLC",
+    "ReMDM-Loop",
+    "VGB",
+    "VGB-Momentum"
+  ],
+  "output_dir": "outputs/text/llada-base-math-2026-12-12/math8-continuation",
+  "batch_size": 8,
+  "question_start": null,
+  "question_end": null,
+  "gpu_spent_before_usd": 8.801328680000001,
+  "monthly_compute_spent_before_usd": 10.63284729,
+  "monthly_credits_left_before_usd": 19.36715271,
+  "gpu_ceiling_with_margin_usd": 14.321880623333335,
+  "gpu_hour_rate_usd": 3.39,
+  "container_hour_rate_usd": 4.0244,
+  "billing_start": "2026-12-01",
+  "worker": "evaluate",
+  "timeout_seconds": 3000,
+  "startup_margin_seconds": 300,
+  "attempt_id": "4c59e81775854338bddf744e81ef519f",
+  "call_id": "fc-01M9QGV4APYTCCN3S585XJ9A79"
+}

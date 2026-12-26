@@ -1,0 +1,32 @@
+{
+  "profile": "khanhvinhbui0512",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "math": 8
+  },
+  "submitted_at_utc": "2026-12-14T04:04:42.749753+00:00",
+  "mode": "train_neural_verifier",
+  "dataset": "math",
+  "output_dir": "outputs/text/llada-base-math-2026-12-12/neural-verifiers/math-neural-v1",
+  "rollout_inputs": [
+    "outputs/text/llada-base-math-2026-12-12/neural-verifiers/rollouts/math-rollouts-shard0.json",
+    "outputs/text/llada-base-math-2026-12-12/neural-verifiers/rollouts/math-rollouts-shard1.json"
+  ],
+  "max_questions": 2500,
+  "epochs": 2,
+  "worker": "train_neural_verifier_job",
+  "attempt_id": "1e5663df6cab47acbceba82bd230abff",
+  "timeout_minutes": 75,
+  "requested_timeout_minutes": 75,
+  "startup_margin_minutes": 5,
+  "gpu_spent_before_usd": 13.829279620000001,
+  "monthly_compute_spent_before_usd": 16.69,
+  "monthly_credits_left_before_usd": 13.309999999999999,
+  "gpu_ceiling_with_margin_usd": 22.055866666666667,
+  "gpu_hour_rate_usd": 3.39,
+  "container_hour_rate_usd": 4.0244,
+  "billing_start": "2026-12-01",
+  "timeout_seconds": 4500,
+  "startup_margin_seconds": 300,
+  "call_id": "fc-01M9SBK323CT2PACV2SFMP97X8"
+}

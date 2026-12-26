@@ -107,7 +107,7 @@ def sample_vgb(harness, task, examples, verifier=None, config=None):
             stats[idx]["forced"] = 1
             forced_indices.append(idx)
 
-    if forced_indices:
+    if forced_indices and config.get("terminal_force_complete", True):
         states = force_complete_indices(task, harness, verifier, examples, prompts, states, forced_indices, stats, config, build_mdm_forward_candidates)
         for idx in forced_indices:
             state = states[idx]

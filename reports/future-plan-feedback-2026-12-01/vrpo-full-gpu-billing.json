@@ -1,0 +1,70 @@
+{
+  "checked_at_utc": "2026-12-01T01:31:02.829095+00:00",
+  "billing_start_utc": "2026-11-01",
+  "billing_kind": "GPU resource charges, workspace-wide",
+  "gpu_delta_since_dispatch_usd": 37.764117490000004,
+  "workspaces": [
+    {
+      "profile": "optimization",
+      "seeds": [
+        0,
+        1
+      ],
+      "gpu_billed_total_usd": 21.76551573,
+      "gpu_before_dispatch_usd": 12.426382089999999,
+      "gpu_delta_since_dispatch_usd": 9.339133640000002,
+      "gpu_remaining_to_30_usd": 8.23448427
+    },
+    {
+      "profile": "lmc-attention",
+      "seeds": [
+        2,
+        3
+      ],
+      "gpu_billed_total_usd": 21.1241612,
+      "gpu_before_dispatch_usd": 11.82542769,
+      "gpu_delta_since_dispatch_usd": 9.29873351,
+      "gpu_remaining_to_30_usd": 8.8758388
+    },
+    {
+      "profile": "curvature",
+      "seeds": [
+        4
+      ],
+      "gpu_billed_total_usd": 21.23022753,
+      "gpu_before_dispatch_usd": 16.47144428,
+      "gpu_delta_since_dispatch_usd": 4.7587832500000005,
+      "gpu_remaining_to_30_usd": 8.76977247
+    },
+    {
+      "profile": "lmc-transformer",
+      "seeds": [
+        5
+      ],
+      "gpu_billed_total_usd": 21.98452393,
+      "gpu_before_dispatch_usd": 17.20217446,
+      "gpu_delta_since_dispatch_usd": 4.782349470000003,
+      "gpu_remaining_to_30_usd": 8.015476069999998
+    },
+    {
+      "profile": "teleport",
+      "seeds": [
+        6
+      ],
+      "gpu_billed_total_usd": 20.39833243,
+      "gpu_before_dispatch_usd": 15.58378135,
+      "gpu_delta_since_dispatch_usd": 4.814551079999999,
+      "gpu_remaining_to_30_usd": 9.60166757
+    },
+    {
+      "profile": "khanhvinhbui0512",
+      "seeds": [
+        7
+      ],
+      "gpu_billed_total_usd": 20.41714955,
+      "gpu_before_dispatch_usd": 15.64658301,
+      "gpu_delta_since_dispatch_usd": 4.770566540000001,
+      "gpu_remaining_to_30_usd": 9.582850449999999
+    }
+  ]
+}

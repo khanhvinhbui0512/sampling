@@ -1,0 +1,40 @@
+{
+  "protocol": "maze_mdm_vgb_v1",
+  "model": "shared_heuristic_four_action_denoiser",
+  "settings": {
+    "output": "reports/future-plan-maze-2026-11-27/hard",
+    "count": 20,
+    "size": 7,
+    "obstacle_rate": 0.3,
+    "masks": 2,
+    "seed": 42,
+    "max_nfe": 128,
+    "max_verifier_calls": 2000
+  },
+  "methods": {
+    "mdm_vgb": {
+      "cases": 20,
+      "goal_reaching_rate": 0.6,
+      "path_validity_rate": 0.6,
+      "mean_excess_path_length_on_success": 0.0,
+      "total_model_nfe": 1182,
+      "model_nfe_per_case": 59.1,
+      "total_verifier_calls": 19396,
+      "verifier_calls_per_case": 969.8,
+      "total_value_queries": 18855,
+      "total_terminal_checks": 541
+    },
+    "left_to_right": {
+      "cases": 20,
+      "goal_reaching_rate": 1.0,
+      "path_validity_rate": 1.0,
+      "mean_excess_path_length_on_success": 0.5,
+      "total_model_nfe": 228,
+      "model_nfe_per_case": 11.4,
+      "total_verifier_calls": 1160,
+      "verifier_calls_per_case": 58.0,
+      "total_value_queries": 912,
+      "total_terminal_checks": 248
+    }
+  }
+}

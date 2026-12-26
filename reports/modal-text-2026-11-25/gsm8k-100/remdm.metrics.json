@@ -1,0 +1,25 @@
+{
+  "problems": 100,
+  "samples": 400,
+  "samples_per_problem": 4,
+  "pass_at_1": 0.385,
+  "pass_at_k": 0.67,
+  "valid_outputs": 154,
+  "distinct_valid_reasonings": 154,
+  "distinct_valid_reasonings_per_problem": 1.54,
+  "unique_valid_fraction": 1.0,
+  "cost": {
+    "sampler_nfe": 12800,
+    "verifier_model_nfe": 0,
+    "verifier_rollouts": 0,
+    "exact_checks": 400,
+    "total_model_nfe": 12800
+  },
+  "model_nfe_per_output": 32.0,
+  "method": "ReMDM",
+  "checkpoint": "GSAI-ML/LLaDA-8B-Instruct",
+  "seed": 42,
+  "sampling_seconds": 303.566540683,
+  "verifier_access": "none",
+  "sampler_step_cap": 32
+}

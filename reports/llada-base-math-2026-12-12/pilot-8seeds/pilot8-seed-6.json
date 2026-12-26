@@ -1,0 +1,39 @@
+{
+  "profile": "optimization",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "gsm8k": 8,
+    "math": 8
+  },
+  "submitted_at_utc": "2026-12-13T12:24:57.657975+00:00",
+  "timeout_minutes": 65,
+  "requested_timeout_minutes": 65,
+  "startup_margin_minutes": 5,
+  "mode": "evaluate",
+  "seeds": [
+    6
+  ],
+  "methods": [
+    "Base",
+    "TLC",
+    "ReMDM-Loop",
+    "VGB",
+    "VGB-Momentum"
+  ],
+  "output_dir": "outputs/text/llada-base-math-2026-12-12/pilot-8seeds",
+  "batch_size": 8,
+  "question_start": null,
+  "question_end": null,
+  "gpu_spent_before_usd": 9.91025131,
+  "monthly_compute_spent_before_usd": 11.84208087,
+  "monthly_credits_left_before_usd": 18.15791913,
+  "gpu_ceiling_with_margin_usd": 16.537214203333335,
+  "gpu_hour_rate_usd": 3.39,
+  "container_hour_rate_usd": 4.0244,
+  "billing_start": "2026-12-01",
+  "worker": "evaluate",
+  "timeout_seconds": 3900,
+  "startup_margin_seconds": 300,
+  "attempt_id": "b090048834184081b3e162a1dba25410",
+  "call_id": "fc-01M9QNTCKCZHTXMFT0ZJVJSDFF"
+}

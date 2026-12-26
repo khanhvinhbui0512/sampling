@@ -1,0 +1,138 @@
+{
+  "protocol": "Shared LLaDA-8B-Instruct/GSM8K paper protocol",
+  "questions": 300,
+  "samples_per_question": 6,
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "methods": {
+    "Base": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.7888888888888889,
+          "bootstrap_95": [
+            0.7516666666666667,
+            0.8244444444444444
+          ]
+        },
+        "4": {
+          "rate": 0.9137777777777778,
+          "bootstrap_95": [
+            0.8837777777777778,
+            0.9417777777777778
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 256.0,
+      "total_verifier_calls": 0,
+      "mean_verifier_calls_per_sample": 0.0,
+      "mean_wall_seconds_per_sample": 9.00476128935814,
+      "correct_samples": 1420,
+      "total_samples": 1800
+    },
+    "TLC": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.73,
+          "bootstrap_95": [
+            0.693888888888889,
+            0.763888888888889
+          ]
+        },
+        "4": {
+          "rate": 0.9202222222222222,
+          "bootstrap_95": [
+            0.8924444444444445,
+            0.9451111111111112
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 256.0,
+      "total_verifier_calls": 0,
+      "mean_verifier_calls_per_sample": 0.0,
+      "mean_wall_seconds_per_sample": 8.998750643465254,
+      "correct_samples": 1314,
+      "total_samples": 1800
+    },
+    "ReMDM-Loop": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.7983333333333333,
+          "bootstrap_95": [
+            0.7622222222222222,
+            0.8327777777777778
+          ]
+        },
+        "4": {
+          "rate": 0.92,
+          "bootstrap_95": [
+            0.8913333333333333,
+            0.9462222222222223
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 512.0,
+      "total_verifier_calls": 0,
+      "mean_verifier_calls_per_sample": 0.0,
+      "mean_wall_seconds_per_sample": 17.258041041195018,
+      "correct_samples": 1437,
+      "total_samples": 1800
+    }
+  },
+  "comparisons_vs_base": {
+    "TLC": {
+      "1": {
+        "difference": -0.05888888888888888,
+        "bootstrap_95": [
+          -0.085,
+          -0.032222222222222215
+        ]
+      },
+      "4": {
+        "difference": 0.006444444444444447,
+        "bootstrap_95": [
+          -0.015999999999999997,
+          0.028888888888888895
+        ]
+      }
+    },
+    "ReMDM-Loop": {
+      "1": {
+        "difference": 0.009444444444444443,
+        "bootstrap_95": [
+          -0.00888888888888889,
+          0.027777777777777773
+        ]
+      },
+      "4": {
+        "difference": 0.006222222222222223,
+        "bootstrap_95": [
+          -0.012222222222222223,
+          0.02488888888888889
+        ]
+      }
+    }
+  },
+  "source_slices": [
+    {
+      "first_seed": 0,
+      "last_seed": 1,
+      "directory": "reports/modal-text-2026-11-29/raw-00-01"
+    },
+    {
+      "first_seed": 2,
+      "last_seed": 3,
+      "directory": "reports/modal-text-2026-11-29/raw-02-03"
+    },
+    {
+      "first_seed": 4,
+      "last_seed": 5,
+      "directory": "reports/modal-text-2026-11-29/raw-04-05/shared-gsm8k-300x2-numerical-seeds-04-05-2026-11-29"
+    }
+  ]
+}

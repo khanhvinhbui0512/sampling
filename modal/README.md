@@ -1,5 +1,8 @@
 # QM9 inference on Modal
 
+For paper-aligned LLaDA text experiments, see [PAPER_REPRODUCTION.md](PAPER_REPRODUCTION.md).
+For the earlier GSM8K/LLaDA pilot, see [Text generation on Modal](#text-generation-on-modal) below.
+
 Run these commands from the repository root. Only one persistent volume is
 used: `sampling-data`, mounted at `/mnt/data2/vinhbk/sampling-25000`.
 This matches the existing paths in `config-25000/qm9/qm9_inference.yaml`.
@@ -333,3 +336,43 @@ modal volume get nam-maze-v3 "$remote/prereg-results.json" "$local_dir/prereg-re
 modal volume get nam-maze-v3 "$remote/tuning.json" "$local_dir/tuning.json"
 modal volume get nam-maze-v3 "$remote/analysis/" "$local_dir/analysis"
 ```
+
+## Text generation on Modal
+
+Run the five-sampler GSM8K smoke test on one RTX-PRO-6000. The public LLaDA
+checkpoint and GSM8K dataset download to the existing `sampling-data` volume;
+this does not require the private QM9 asset download step.
+
+```bash
+modal run modal/run_text_generation.py::run_tests
+modal run modal/run_text_generation.py
+```
+
+The default smoke uses one problem, one sample per method, 32 generated
+tokens, and eight sampler steps. For the configured pilot with eight problems
+and four samples per method:
+
+```bash
+modal run --detach modal/run_text_generation.py --count 8 --samples 4 \
+  --length 64 --steps 32 --output-dir outputs/text/gsm8k-pilot
+```
+
+The VGB and VGB-Momentum verifier is much more expensive than the other samplers because it
+runs extra LLaDA completions for partial states. Its graph walk uses half the
+sampler step cap and reserves the remainder for confidence-based completion;
+`graph_nfe` and `completion_nfe` are recorded per output. Extra verifier model
+evaluations and exact answer checks are recorded separately. Both methods have access to the GSM8K
+answer during sampling, so this is an oracle-feedback pilot rather than a
+blind comparison.
+
+Read smoke results with:
+
+```bash
+modal volume ls sampling-data /outputs/text/gsm8k-modal-smoke
+mkdir -p ./modal-text-results
+modal volume get sampling-data /outputs/text/gsm8k-modal-smoke/ ./modal-text-results/
+```
+
+The output directory contains a JSONL file and metrics JSON for each method,
+plus `comparison.json`. Use a new `--output-dir` for each run to preserve old
+results. Set `MODAL_GPU` locally to choose another available Modal GPU.

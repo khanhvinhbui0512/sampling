@@ -1,0 +1,28 @@
+seed: 42
+output_dir: outputs/text/gsm8k_feedback
+methods: [Base, VGB]
+
+data:
+  split: test
+  count: 20
+
+model:
+  dtype: bf16
+
+generation:
+  length: 64
+  steps: 32
+  samples_per_question: 4
+  token_temperature: 0.7
+
+vgb:
+  graph_steps: 16
+  L_f: 4
+  K: 2
+  B: 1
+  L_b: 4
+  forward_selection: high_conf
+  backward_selection: low_conf
+  terminal_value: learned
+  terminal_candidate_value: learned
+  terminal_force_complete: false

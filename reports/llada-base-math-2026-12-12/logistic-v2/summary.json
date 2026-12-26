@@ -1,0 +1,82 @@
+[
+  {
+    "dataset": "gsm8k",
+    "output_path": "/mnt/data2/vinhbk/sampling-25000/outputs/text/llada-base-math-2026-12-12/neural-verifiers/logistic-v2/gsm8k-logistic-v2.json",
+    "sha256": "7a401c9e868f00e206f4422797f892b21e96f98fcecd9821ff20bfb9287ee3de",
+    "temperature": 1.4852,
+    "best_epoch": 7,
+    "data_stats": {
+      "total_questions": 3500,
+      "train_questions": 3140,
+      "val_questions": 360,
+      "train_records": 27136,
+      "val_records": 3252,
+      "rollout_count": 384,
+      "rollout_correct": 291,
+      "rollout_incorrect": 93,
+      "train_rollout_records": 2480,
+      "val_rollout_records": 434
+    },
+    "validation": {
+      "records": 3252,
+      "positive_rate": 0.5412054120541205,
+      "accuracy": 0.7509225092250923,
+      "auroc": 0.8054464720935901,
+      "brier": 0.17350325485282678,
+      "nll": 0.5224991060626577
+    },
+    "validation_llada_rollouts": {
+      "records": 434,
+      "positive_rate": 0.8087557603686636,
+      "accuracy": 0.7465437788018433,
+      "auroc": 0.5923523152438815,
+      "brier": 0.17715456498917756,
+      "nll": 0.5337810972860901,
+      "pairwise": {
+        "pairs": 264,
+        "accuracy": 0.5113636363636364
+      }
+    },
+    "train_seconds": 17.97
+  },
+  {
+    "dataset": "math",
+    "output_path": "/mnt/data2/vinhbk/sampling-25000/outputs/text/llada-base-math-2026-12-12/neural-verifiers/logistic-v2/math-logistic-v2.json",
+    "sha256": "6edc12aa0e31b8f3dfcd34c8f51d4bd6edc6be3ec4274b2cc976e1e0775193fd",
+    "temperature": 2.3308,
+    "best_epoch": 10,
+    "data_stats": {
+      "total_questions": 3500,
+      "train_questions": 3146,
+      "val_questions": 354,
+      "train_records": 25986,
+      "val_records": 3000,
+      "rollout_count": 192,
+      "rollout_correct": 57,
+      "rollout_incorrect": 135,
+      "train_rollout_records": 1310,
+      "val_rollout_records": 224
+    },
+    "validation": {
+      "records": 3000,
+      "positive_rate": 0.4786666666666667,
+      "accuracy": 0.6173333333333333,
+      "auroc": 0.6762626541472833,
+      "brier": 0.22277617996492388,
+      "nll": 0.6321349868441343
+    },
+    "validation_llada_rollouts": {
+      "records": 224,
+      "positive_rate": 0.21428571428571427,
+      "accuracy": 0.5357142857142857,
+      "auroc": 0.5942234848484849,
+      "brier": 0.24004443003413223,
+      "nll": 0.6647976338300526,
+      "pairwise": {
+        "pairs": 0,
+        "accuracy": null
+      }
+    },
+    "train_seconds": 23.98
+  }
+]

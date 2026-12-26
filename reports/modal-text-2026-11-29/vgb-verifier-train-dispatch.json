@@ -1,0 +1,9 @@
+{
+  "profile": "optimization",
+  "app": "sampling-paper-vgb",
+  "call_id": "fc-01M8M80VXKQD5KBMHYF0PYDX91",
+  "checkpoint": "outputs/text/paper-vgb/verifier_train.json",
+  "dataset": "openai/gsm8k train",
+  "questions": 2000,
+  "submitted_at_utc": "2026-11-29T18:10:36.811020+00:00"
+}

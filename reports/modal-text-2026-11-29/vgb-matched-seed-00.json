@@ -1,0 +1,107 @@
+{
+  "protocol": "Shared LLaDA-8B-Instruct/GSM8K paper protocol",
+  "questions": 300,
+  "samples_per_question": 1,
+  "seeds": [
+    0
+  ],
+  "methods": {
+    "Base": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.8033333333333333,
+          "bootstrap_95": [
+            0.7566666666666667,
+            0.8466666666666667
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 256.0,
+      "total_verifier_calls": 0,
+      "mean_verifier_calls_per_sample": 0.0,
+      "mean_wall_seconds_per_sample": 9.010909570058187,
+      "correct_samples": 241,
+      "total_samples": 300
+    },
+    "TLC": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.7633333333333333,
+          "bootstrap_95": [
+            0.7133333333333334,
+            0.81
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 256.0,
+      "total_verifier_calls": 0,
+      "mean_verifier_calls_per_sample": 0.0,
+      "mean_wall_seconds_per_sample": 8.999968981742859,
+      "correct_samples": 229,
+      "total_samples": 300
+    },
+    "ReMDM-Loop": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.8033333333333333,
+          "bootstrap_95": [
+            0.7566666666666667,
+            0.8466666666666667
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 512.0,
+      "total_verifier_calls": 0,
+      "mean_verifier_calls_per_sample": 0.0,
+      "mean_wall_seconds_per_sample": 17.220808461683355,
+      "correct_samples": 241,
+      "total_samples": 300
+    },
+    "VGB": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.7266666666666667,
+          "bootstrap_95": [
+            0.6766666666666666,
+            0.7766666666666666
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 256.0,
+      "total_verifier_calls": 103331,
+      "mean_verifier_calls_per_sample": 344.43666666666667,
+      "mean_wall_seconds_per_sample": 9.291211017860006,
+      "correct_samples": 218,
+      "total_samples": 300
+    }
+  },
+  "comparisons_vs_base": {
+    "TLC": {
+      "1": {
+        "difference": -0.04,
+        "bootstrap_95": [
+          -0.09,
+          0.006666666666666667
+        ]
+      }
+    },
+    "ReMDM-Loop": {
+      "1": {
+        "difference": 0.0,
+        "bootstrap_95": [
+          -0.043333333333333335,
+          0.043333333333333335
+        ]
+      }
+    },
+    "VGB": {
+      "1": {
+        "difference": -0.07666666666666666,
+        "bootstrap_95": [
+          -0.12666666666666668,
+          -0.03
+        ]
+      }
+    }
+  }
+}

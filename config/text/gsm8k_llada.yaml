@@ -1,0 +1,42 @@
+seed: 42
+output_dir: outputs/text/gsm8k_llada
+methods: [Base, ReMDM, Two-Temperatures, VGB, VGB-Momentum]
+
+data:
+  split: test
+  count: 8
+
+model:
+  name: GSAI-ML/LLaDA-8B-Instruct
+  dtype: bf16
+
+generation:
+  length: 64
+  steps: 32
+  samples_per_question: 4
+  token_temperature: 0.7
+
+remdm:
+  eta: 0.1
+  schedule: rescale
+  switch_time: 1.0
+
+two_temperatures:
+  mode: tlc
+  position_temperature: 0.5
+
+vgb:
+  L_f: 4
+  K: 2
+  B: 4
+  L_b: 4
+  forward_selection: high_conf
+  backward_selection: low_conf
+
+vgb_momentum:
+  chi: 1.0
+
+verifier:
+  rollouts: 1
+  steps: 8
+  temperature: 0.7

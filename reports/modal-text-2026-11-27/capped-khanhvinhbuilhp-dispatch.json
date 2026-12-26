@@ -1,0 +1,17 @@
+{
+  "profile": "khanhvinhbuilhp",
+  "app": "sampling-paper-two-temperatures",
+  "call_id": "fc-01M8EMPC4KHSGW7C70J3CSPFZC",
+  "output_dir": "outputs/text/shared-gsm8k-300x2-khanhvinhbuilhp-2026-11-27",
+  "questions": 300,
+  "samples_per_method": 2,
+  "methods": [
+    "Base",
+    "TLC",
+    "ReMDM-Loop"
+  ],
+  "gpu_spent_before_usd": 0,
+  "gpu_hour_rate_usd": 3.03,
+  "gpu_ceiling_with_one_hour_margin_usd": 24.24,
+  "submitted_at_utc": "2026-11-27T13:56:36.238169+00:00"
+}

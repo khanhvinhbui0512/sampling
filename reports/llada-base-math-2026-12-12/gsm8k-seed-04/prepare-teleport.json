@@ -1,0 +1,8 @@
+{
+  "call_id": "fc-01M9NKW4GW1DJQEQBMX5P7EQ5Y",
+  "profile": "teleport",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "gsm8k": 8
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "call_id": "fc-01M8PRBR2V5WRBKHNEYS541YPR",
+  "profile": "optimization",
+  "model_id": "GSAI-ML/LLaDA-1.5",
+  "revision": "84346fd91ba60252d260022201ad6fc5a3468fb2",
+  "method": "VRPO",
+  "compatibility": {
+    "vocab_sha256": "3bc85845ffc80f3250dff6e3b86485173f21afb5e7abd11ded949afb14e2cc56",
+    "tokenizer_sha256": "dfab79ef182ce5af29ed904921866647d28ce833f63cbf9f2f852775a5b2807e",
+    "chat_template": "{% set loop_messages = messages %}{% for message in loop_messages %}{% set content = '<|start_header_id|>' + message['role'] + '<|end_header_id|>\n\n'+ message['content'] | trim + '<|eot_id|>' %}{% if loop.index0 == 0 %}{% set content = bos_token + content %}{% endif %}{{ content }}{% endfor %}{{ '<|start_header_id|>assistant<|end_header_id|>\n\n' }}",
+    "vocab_size": 126464,
+    "model_type": "llada",
+    "mask_id": 126336,
+    "eos_id": 126081,
+    "pad_id": 126081
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "completed_at_utc": "2026-12-13T13:05:30+00:00",
+  "settled_checked_at_utc": "2026-12-13T16:08:25+00:00",
+  "datasets": {
+    "gsm8k": 8,
+    "math": 8
+  },
+  "seeds_completed": [5, 6, 7],
+  "total_monthly_credits_spent_usd": 7.76,
+  "billed_cost_usd": 0.0,
+  "workspaces": {
+    "lmc-transformer": {
+      "seed": 5,
+      "call_id": "fc-01M9QNTCJ9F9DF5W8VJNTEMG09",
+      "status": "complete",
+      "credits_used_month_usd": 14.35,
+      "credits_left_month_usd": 15.65,
+      "active_tasks": 0
+    },
+    "optimization": {
+      "seed": 6,
+      "call_id": "fc-01M9QNTCKCZHTXMFT0ZJVJSDFF",
+      "status": "complete",
+      "credits_used_month_usd": 14.43,
+      "credits_left_month_usd": 15.57,
+      "active_tasks": 0
+    },
+    "curvature": {
+      "seed": 7,
+      "call_id": "fc-01M9QNTCAW2QMGJRGW0YKMAN9C",
+      "status": "complete",
+      "credits_used_month_usd": 15.08,
+      "credits_left_month_usd": 14.92,
+      "active_tasks": 0
+    }
+  },
+  "metrics": {
+    "gsm8k_1024_nfe": "gsm8k8-results-8seeds-1024nfe.json",
+    "gsm8k_2048_nfe": "gsm8k8-results-8seeds-2048nfe.json",
+    "math_2048_nfe": "math8-results-8seeds-2048nfe.json",
+    "math_4096_nfe": "math8-results-8seeds-4096nfe.json"
+  }
+}

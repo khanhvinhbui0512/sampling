@@ -9,7 +9,7 @@ import torch
 
 from src.algorithms.config import apply_budget_overrides, diffusion_baseline_config
 from src.algorithms.diffusion_baselines import (
-    remdm_posterior, remdm_sigma, sample_remdm, sample_two_temperatures,
+    remdm_posterior, remdm_sigma, sample_remdm, sample_remdm_loop, sample_two_temperatures,
     tct_positions, tlc_positions,
 )
 
@@ -141,6 +141,19 @@ class SamplingTests(unittest.TestCase):
                 self.assertTrue(all(0 not in sample["state"] for sample in samples))
                 if options.get("switch_time") == 0:
                     self.assertTrue(all(sample["stats"]["remasked_tokens"] == 0 for sample in samples))
+
+    def test_paper_remdm_loop_matches_published_step_counts(self):
+        for remask_count in (1, 4):
+            harness = ToyHarness()
+            sample = sample_remdm_loop(
+                harness, ToyTask, [{"initial_state": [0] * 32}],
+                {"initial_tokens": 28, "loop_steps": 32, "remask_count": remask_count,
+                 "temperature": 0},
+            )[0]
+            self.assertNotIn(0, sample["state"])
+            self.assertEqual(sample["stats"]["nfe"], 64)
+            self.assertEqual(sample["stats"]["remasked_tokens"], 32 * remask_count)
+            self.assertEqual(harness.evaluations, 64)
 
     def test_tlc_handles_nondivisible_and_large_step_budgets(self):
         for length, steps, expected_nfe in ((7, 3, 3), (4, 16, 4)):

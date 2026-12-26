@@ -1,0 +1,29 @@
+{
+  "profile": "khanhvinhbui0512",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "aime25": 8
+  },
+  "submitted_at_utc": "2026-12-12T06:18:54.161872+00:00",
+  "mode": "evaluate",
+  "seeds": [
+    0
+  ],
+  "methods": [
+    "Base",
+    "TLC",
+    "ReMDM-Loop",
+    "VGB",
+    "VGB-Momentum"
+  ],
+  "output_dir": "outputs/text/llada-base-math-2026-12-12/pilot",
+  "batch_size": 8,
+  "gpu_spent_before_usd": 27.4970617,
+  "gpu_ceiling_with_margin_usd": 29.9830617,
+  "gpu_hour_rate_usd": 3.39,
+  "billing_start": "2026-11-01",
+  "timeout_minutes": 39,
+  "requested_timeout_minutes": 42,
+  "attempt_id": "489fa5fa61844279847d39f8d592fc15",
+  "call_id": "fc-01M9MEFDASKG0GXRXVEW05QVV0"
+}

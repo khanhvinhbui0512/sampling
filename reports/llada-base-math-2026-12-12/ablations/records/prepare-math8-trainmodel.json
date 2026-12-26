@@ -1,0 +1,12 @@
+{
+  "profile": "trainmodel",
+  "app": "sampling-llada-base-math",
+  "benchmarks": {
+    "math": 8
+  },
+  "submitted_at_utc": "2026-12-15T12:04:02.561176+00:00",
+  "mode": "prepare",
+  "train_verifier": false,
+  "cache_neural_backbone": false,
+  "call_id": "fc-01M9WSD80VVR61H8N8D7VH6MG4"
+}

@@ -1,0 +1,555 @@
+{
+  "protocol": "Shared LLaDA-8B-Instruct/GSM8K paper protocol",
+  "questions": 300,
+  "samples_per_question": 8,
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "methods": {
+    "Base": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.7908333333333334,
+          "bootstrap_95": [
+            0.7545833333333334,
+            0.8258333333333333
+          ]
+        },
+        "2": {
+          "rate": 0.8683333333333333,
+          "bootstrap_95": [
+            0.8361904761904762,
+            0.8986904761904762
+          ]
+        },
+        "4": {
+          "rate": 0.9138095238095238,
+          "bootstrap_95": [
+            0.8843333333333334,
+            0.9410476190476189
+          ]
+        },
+        "5": {
+          "rate": 0.9239285714285714,
+          "bootstrap_95": [
+            0.8950595238095239,
+            0.9504761904761906
+          ]
+        },
+        "8": {
+          "rate": 0.9366666666666666,
+          "bootstrap_95": [
+            0.91,
+            0.9633333333333334
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 256.0,
+      "total_model_nfe": 614400,
+      "total_verifier_calls": 0,
+      "mean_verifier_calls_per_sample": 0.0,
+      "total_constant_score_assignments": 0,
+      "total_generation_seconds": 21600.253539800644,
+      "mean_wall_seconds_per_sample": 9.000105641583602,
+      "mean_distinct_correct_reasonings_per_question": 5.963333333333333,
+      "correct_samples": 1898,
+      "answer_parse_rate": 0.9775,
+      "total_samples": 2400
+    },
+    "VGB": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.7266666666666667,
+          "bootstrap_95": [
+            0.6933333333333334,
+            0.7591666666666667
+          ]
+        },
+        "2": {
+          "rate": 0.8577380952380952,
+          "bootstrap_95": [
+            0.8275,
+            0.886547619047619
+          ]
+        },
+        "4": {
+          "rate": 0.922952380952381,
+          "bootstrap_95": [
+            0.8981904761904762,
+            0.9458095238095238
+          ]
+        },
+        "5": {
+          "rate": 0.9377380952380951,
+          "bootstrap_95": [
+            0.9144047619047618,
+            0.959047619047619
+          ]
+        },
+        "8": {
+          "rate": 0.9633333333333334,
+          "bootstrap_95": [
+            0.94,
+            0.9833333333333333
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 256.0,
+      "total_model_nfe": 614400,
+      "total_verifier_calls": 827262,
+      "mean_verifier_calls_per_sample": 344.6925,
+      "total_constant_score_assignments": 0,
+      "total_generation_seconds": 22165.76127781102,
+      "mean_wall_seconds_per_sample": 9.235733865754591,
+      "mean_distinct_correct_reasonings_per_question": 5.8,
+      "correct_samples": 1744,
+      "answer_parse_rate": 0.97625,
+      "total_samples": 2400
+    },
+    "Feedback-Base": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.815,
+          "bootstrap_95": [
+            0.7808333333333334,
+            0.8483333333333334
+          ]
+        },
+        "2": {
+          "rate": 0.886547619047619,
+          "bootstrap_95": [
+            0.8567857142857143,
+            0.9146428571428572
+          ]
+        },
+        "4": {
+          "rate": 0.9290476190476191,
+          "bootstrap_95": [
+            0.9029047619047619,
+            0.9528095238095239
+          ]
+        },
+        "5": {
+          "rate": 0.9391071428571428,
+          "bootstrap_95": [
+            0.9140476190476191,
+            0.9616071428571428
+          ]
+        },
+        "8": {
+          "rate": 0.9566666666666667,
+          "bootstrap_95": [
+            0.9333333333333333,
+            0.9766666666666667
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 256.0,
+      "total_model_nfe": 614400,
+      "total_verifier_calls": 0,
+      "mean_verifier_calls_per_sample": 0.0,
+      "total_constant_score_assignments": 0,
+      "total_generation_seconds": 21736.493420707135,
+      "mean_wall_seconds_per_sample": 9.056872258627973,
+      "mean_distinct_correct_reasonings_per_question": 6.17,
+      "correct_samples": 1956,
+      "answer_parse_rate": 0.9870833333333333,
+      "total_samples": 2400
+    },
+    "Feedback-VGB": {
+      "pass_at_k": {
+        "1": {
+          "rate": 0.7604166666666666,
+          "bootstrap_95": [
+            0.7258333333333333,
+            0.7925
+          ]
+        },
+        "2": {
+          "rate": 0.8694047619047619,
+          "bootstrap_95": [
+            0.8383333333333334,
+            0.8982142857142857
+          ]
+        },
+        "4": {
+          "rate": 0.9227142857142856,
+          "bootstrap_95": [
+            0.8960476190476192,
+            0.9471428571428572
+          ]
+        },
+        "5": {
+          "rate": 0.9344642857142857,
+          "bootstrap_95": [
+            0.9089880952380952,
+            0.9577380952380952
+          ]
+        },
+        "8": {
+          "rate": 0.9533333333333334,
+          "bootstrap_95": [
+            0.93,
+            0.9766666666666667
+          ]
+        }
+      },
+      "mean_nfe_per_sample": 256.0,
+      "total_model_nfe": 614400,
+      "total_verifier_calls": 823563,
+      "mean_verifier_calls_per_sample": 343.15125,
+      "total_constant_score_assignments": 0,
+      "total_generation_seconds": 22204.61924065886,
+      "mean_wall_seconds_per_sample": 9.251924683607859,
+      "mean_distinct_correct_reasonings_per_question": 6.08,
+      "correct_samples": 1825,
+      "answer_parse_rate": 0.9891666666666666,
+      "total_samples": 2400
+    }
+  },
+  "comparisons_vs_base": {
+    "VGB": {
+      "1": {
+        "difference": -0.06416666666666666,
+        "bootstrap_95": [
+          -0.085,
+          -0.043333333333333335
+        ]
+      },
+      "2": {
+        "difference": -0.010595238095238092,
+        "bootstrap_95": [
+          -0.028690476190476186,
+          0.008333333333333338
+        ]
+      },
+      "4": {
+        "difference": 0.009142857142857144,
+        "bootstrap_95": [
+          -0.00976190476190476,
+          0.028666666666666667
+        ]
+      },
+      "5": {
+        "difference": 0.013809523809523811,
+        "bootstrap_95": [
+          -0.005714285714285714,
+          0.0344047619047619
+        ]
+      },
+      "8": {
+        "difference": 0.02666666666666667,
+        "bootstrap_95": [
+          0.0033333333333333335,
+          0.05
+        ]
+      }
+    },
+    "Feedback-Base": {
+      "1": {
+        "difference": 0.024166666666666666,
+        "bootstrap_95": [
+          0.006666666666666667,
+          0.041666666666666664
+        ]
+      },
+      "2": {
+        "difference": 0.018214285714285714,
+        "bootstrap_95": [
+          0.003095238095238094,
+          0.03357142857142857
+        ]
+      },
+      "4": {
+        "difference": 0.015238095238095238,
+        "bootstrap_95": [
+          -0.001428571428571431,
+          0.03247619047619048
+        ]
+      },
+      "5": {
+        "difference": 0.01517857142857143,
+        "bootstrap_95": [
+          -0.002321428571428572,
+          0.033511904761904764
+        ]
+      },
+      "8": {
+        "difference": 0.02,
+        "bootstrap_95": [
+          0.0,
+          0.04
+        ]
+      }
+    },
+    "Feedback-VGB": {
+      "1": {
+        "difference": -0.030416666666666668,
+        "bootstrap_95": [
+          -0.05125,
+          -0.01
+        ]
+      },
+      "2": {
+        "difference": 0.0010714285714285732,
+        "bootstrap_95": [
+          -0.016428571428571428,
+          0.019166666666666665
+        ]
+      },
+      "4": {
+        "difference": 0.008904761904761905,
+        "bootstrap_95": [
+          -0.010095238095238093,
+          0.028523809523809528
+        ]
+      },
+      "5": {
+        "difference": 0.010535714285714289,
+        "bootstrap_95": [
+          -0.009999999999999998,
+          0.031964285714285716
+        ]
+      },
+      "8": {
+        "difference": 0.016666666666666666,
+        "bootstrap_95": [
+          -0.01,
+          0.043333333333333335
+        ]
+      }
+    }
+  },
+  "feedback_training": {
+    "method": "VRPO",
+    "model_id": "GSAI-ML/LLaDA-1.5",
+    "revision": "84346fd91ba60252d260022201ad6fc5a3468fb2",
+    "base_model_id": "GSAI-ML/LLaDA-8B-Instruct",
+    "base_revision": "08b83a6feb34df1a6011b80c3c00c7563e963b07",
+    "human_preference_data": null,
+    "training_data": "350,000 internally curated preference pairs, including reward-model ranking and some chosen responses replaced with LLM outputs (Appendix D.3). The public description is insufficient to verify GSM8K test overlap.",
+    "reward_definition": "VRPO modifies the DPO preference objective with variance reduction and includes an auxiliary masked diffusion SFT loss. This is preference optimization.",
+    "evaluation_reward": "gsm8k_exact_final_answer_v1",
+    "gpu_hours": 405,
+    "gpu_hardware": "NVIDIA H100",
+    "gpu_cost_usd": null,
+    "source": "https://arxiv.org/html/2505.19223#A4.SS3",
+    "model_card": "https://huggingface.co/GSAI-ML/LLaDA-1.5"
+  },
+  "feedback_effects": {
+    "training_with_base": {
+      "1": {
+        "difference": 0.024166666666666666,
+        "bootstrap_95": [
+          0.006666666666666667,
+          0.041666666666666664
+        ]
+      },
+      "2": {
+        "difference": 0.018214285714285714,
+        "bootstrap_95": [
+          0.003095238095238094,
+          0.03357142857142857
+        ]
+      },
+      "4": {
+        "difference": 0.015238095238095238,
+        "bootstrap_95": [
+          -0.001428571428571431,
+          0.03247619047619048
+        ]
+      },
+      "5": {
+        "difference": 0.01517857142857143,
+        "bootstrap_95": [
+          -0.002321428571428572,
+          0.033511904761904764
+        ]
+      },
+      "8": {
+        "difference": 0.02,
+        "bootstrap_95": [
+          0.0,
+          0.04
+        ]
+      }
+    },
+    "training_vs_inference_guidance": {
+      "1": {
+        "difference": 0.08833333333333333,
+        "bootstrap_95": [
+          0.06708333333333333,
+          0.10916666666666666
+        ]
+      },
+      "2": {
+        "difference": 0.02880952380952381,
+        "bootstrap_95": [
+          0.009880952380952376,
+          0.04773809523809524
+        ]
+      },
+      "4": {
+        "difference": 0.006095238095238093,
+        "bootstrap_95": [
+          -0.01423809523809524,
+          0.02609523809523809
+        ]
+      },
+      "5": {
+        "difference": 0.0013690476190476193,
+        "bootstrap_95": [
+          -0.019761904761904762,
+          0.021964285714285714
+        ]
+      },
+      "8": {
+        "difference": -0.006666666666666667,
+        "bootstrap_95": [
+          -0.03,
+          0.016666666666666666
+        ]
+      }
+    },
+    "vgb_on_original": {
+      "1": {
+        "difference": -0.06416666666666666,
+        "bootstrap_95": [
+          -0.085,
+          -0.043333333333333335
+        ]
+      },
+      "2": {
+        "difference": -0.010595238095238092,
+        "bootstrap_95": [
+          -0.028690476190476186,
+          0.008333333333333338
+        ]
+      },
+      "4": {
+        "difference": 0.009142857142857144,
+        "bootstrap_95": [
+          -0.00976190476190476,
+          0.028666666666666667
+        ]
+      },
+      "5": {
+        "difference": 0.013809523809523811,
+        "bootstrap_95": [
+          -0.005714285714285714,
+          0.0344047619047619
+        ]
+      },
+      "8": {
+        "difference": 0.02666666666666667,
+        "bootstrap_95": [
+          0.0033333333333333335,
+          0.05
+        ]
+      }
+    },
+    "vgb_on_feedback": {
+      "1": {
+        "difference": -0.05458333333333333,
+        "bootstrap_95": [
+          -0.07416666666666667,
+          -0.034583333333333334
+        ]
+      },
+      "2": {
+        "difference": -0.01714285714285714,
+        "bootstrap_95": [
+          -0.03404761904761905,
+          -0.0008333333333333322
+        ]
+      },
+      "4": {
+        "difference": -0.006333333333333331,
+        "bootstrap_95": [
+          -0.024428571428571428,
+          0.011285714285714288
+        ]
+      },
+      "5": {
+        "difference": -0.004642857142857141,
+        "bootstrap_95": [
+          -0.023630952380952377,
+          0.01398809523809524
+        ]
+      },
+      "8": {
+        "difference": -0.0033333333333333335,
+        "bootstrap_95": [
+          -0.02666666666666667,
+          0.02
+        ]
+      }
+    },
+    "interaction": {
+      "1": {
+        "difference": 0.009583333333333333,
+        "bootstrap_95": [
+          -0.01625,
+          0.035833333333333335
+        ]
+      },
+      "2": {
+        "difference": -0.0065476190476190495,
+        "bootstrap_95": [
+          -0.029166666666666667,
+          0.015476190476190475
+        ]
+      },
+      "4": {
+        "difference": -0.015476190476190475,
+        "bootstrap_95": [
+          -0.03938095238095238,
+          0.006809523809523815
+        ]
+      },
+      "5": {
+        "difference": -0.01845238095238095,
+        "bootstrap_95": [
+          -0.043630952380952374,
+          0.004761904761904766
+        ]
+      },
+      "8": {
+        "difference": -0.03,
+        "bootstrap_95": [
+          -0.06,
+          -0.0033333333333333335
+        ]
+      }
+    }
+  },
+  "source_slices": [
+    {
+      "first_seed": 0,
+      "last_seed": 1,
+      "directory": "reports/modal-text-2026-11-29/raw-00-01"
+    },
+    {
+      "first_seed": 2,
+      "last_seed": 3,
+      "directory": "reports/modal-text-2026-11-29/raw-02-03"
+    },
+    {
+      "first_seed": 4,
+      "last_seed": 5,
+      "directory": "reports/modal-text-2026-11-29/raw-04-05/shared-gsm8k-300x2-numerical-seeds-04-05-2026-11-29"
+    },
+    {
+      "first_seed": 6,
+      "last_seed": 7,
+      "directory": "reports/modal-text-2026-11-29/raw-06-07"
+    }
+  ]
+}

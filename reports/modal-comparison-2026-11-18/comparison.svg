@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1620" height="944" viewBox="0 0 1620 944" role="img" aria-labelledby="title desc">
+<title id="title">QM9 sampling method comparison</title>
+<desc id="desc">Bar charts compare distinct Pass95 molecules, Pass95 and valid rates, and model NFE per output across ten sampling methods.</desc>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<g font-family="DejaVu Sans, Arial, sans-serif">
+<text x="48" y="66" fill="#13283d" font-size="32" font-weight="700" text-anchor="start">QM9 sampling method comparison</text>
+<text x="48" y="105" fill="#52677b" font-size="17" font-weight="400" text-anchor="start">Same number of outputs per method  ·  Pass95: valid molecules above a fixed high-QED cutoff</text>
+<rect x="49" y="132" width="15" height="15" rx="3" fill="#2563a6"/>
+<text x="74" y="145" fill="#24364b" font-size="16" font-weight="400" text-anchor="start">Earlier runs</text>
+<rect x="219" y="132" width="15" height="15" rx="3" fill="#dd6b20"/>
+<text x="244" y="145" fill="#24364b" font-size="16" font-weight="400" text-anchor="start">New runs</text>
+<rect x="378" y="137" width="26" height="8" rx="3" fill="#75889b"/>
+<circle cx="408" cy="141" r="5" fill="#13283d"/>
+<text x="422" y="145" fill="#24364b" font-size="16" font-weight="400" text-anchor="start">Bar: Pass95 rate; dot: valid rate (rate panel)</text>
+<text x="48" y="210" fill="#13283d" font-size="18" font-weight="700" text-anchor="start">Method</text>
+<text x="310" y="210" fill="#13283d" font-size="18" font-weight="700" text-anchor="start">Distinct Pass95 molecules</text>
+<line x1="310.0" y1="235" x2="310.0" y2="788" stroke="#e2e8ef" stroke-width="1"/>
+<text x="310.0" y="812" fill="#64778a" font-size="14" font-weight="400" text-anchor="middle">0</text>
+<line x1="445.7142857142857" y1="235" x2="445.7142857142857" y2="788" stroke="#e2e8ef" stroke-width="1"/>
+<text x="445.7" y="812" fill="#64778a" font-size="14" font-weight="400" text-anchor="middle">2,000</text>
+<line x1="581.4285714285714" y1="235" x2="581.4285714285714" y2="788" stroke="#e2e8ef" stroke-width="1"/>
+<text x="581.4" y="812" fill="#64778a" font-size="14" font-weight="400" text-anchor="middle">4,000</text>
+<text x="735" y="210" fill="#13283d" font-size="18" font-weight="700" text-anchor="start">Valid and Pass95 rates</text>
+<line x1="735.0" y1="235" x2="735.0" y2="788" stroke="#e2e8ef" stroke-width="1"/>
+<text x="735.0" y="812" fill="#64778a" font-size="14" font-weight="400" text-anchor="middle">0</text>
+<line x1="877.5" y1="235" x2="877.5" y2="788" stroke="#e2e8ef" stroke-width="1"/>
+<text x="877.5" y="812" fill="#64778a" font-size="14" font-weight="400" text-anchor="middle">50</text>
+<line x1="1020.0" y1="235" x2="1020.0" y2="788" stroke="#e2e8ef" stroke-width="1"/>
+<text x="1020.0" y="812" fill="#64778a" font-size="14" font-weight="400" text-anchor="middle">100%</text>
+<text x="1155" y="210" fill="#13283d" font-size="18" font-weight="700" text-anchor="start">Model NFE / output</text>
+<line x1="1155.0" y1="235" x2="1155.0" y2="788" stroke="#e2e8ef" stroke-width="1"/>
+<text x="1155.0" y="812" fill="#64778a" font-size="14" font-weight="400" text-anchor="middle">0</text>
+<line x1="1297.5" y1="235" x2="1297.5" y2="788" stroke="#e2e8ef" stroke-width="1"/>
+<text x="1297.5" y="812" fill="#64778a" font-size="14" font-weight="400" text-anchor="middle">256</text>
+<line x1="1440.0" y1="235" x2="1440.0" y2="788" stroke="#e2e8ef" stroke-width="1"/>
+<text x="1440.0" y="812" fill="#64778a" font-size="14" font-weight="400" text-anchor="middle">512</text>
+<line x1="48" y1="227" x2="1567" y2="227" stroke="#cfdbe5" stroke-width="1"/>
+<rect x="40" y="244" width="1530" height="46" rx="6" fill="#f7f9fc"/>
+<circle cx="55" cy="267" r="5" fill="#2563a6"/>
+<text x="72" y="273" fill="#1f3449" font-size="17" font-weight="600" text-anchor="start">VGB-Momentum</text>
+<rect x="310" y="258" width="270.95" height="18" rx="4" fill="#2563a6"/>
+<text x="589.0" y="273" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">3,993</text>
+<rect x="735" y="258" width="250.94" height="18" rx="4" fill="#2563a6"/>
+<circle cx="1001.48" cy="267" r="5.5" fill="#13283d" stroke="#ffffff" stroke-width="1.5"/>
+<text x="1038" y="273" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">88.1%</text>
+<rect x="1155" y="258" width="167.65" height="18" rx="4" fill="#2563a6"/>
+<text x="1330.7" y="273" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">301.2</text>
+<circle cx="55" cy="320" r="5" fill="#2563a6"/>
+<text x="72" y="326" fill="#1f3449" font-size="17" font-weight="600" text-anchor="start">VGB</text>
+<rect x="310" y="311" width="226.17" height="18" rx="4" fill="#2563a6"/>
+<text x="544.2" y="326" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">3,333</text>
+<rect x="735" y="311" width="181.90" height="18" rx="4" fill="#2563a6"/>
+<circle cx="963.43" cy="320" r="5.5" fill="#13283d" stroke="#ffffff" stroke-width="1.5"/>
+<text x="1038" y="326" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">63.8%</text>
+<rect x="1155" y="311" width="279.43" height="18" rx="4" fill="#2563a6"/>
+<text x="1442.4" y="326" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">502.0</text>
+<rect x="40" y="350" width="1530" height="46" rx="6" fill="#f7f9fc"/>
+<circle cx="55" cy="373" r="5" fill="#dd6b20"/>
+<text x="72" y="379" fill="#1f3449" font-size="17" font-weight="600" text-anchor="start">ReMDM</text>
+<rect x="310" y="364" width="198.75" height="18" rx="4" fill="#dd6b20"/>
+<text x="516.8" y="379" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">2,929</text>
+<rect x="735" y="364" width="141.20" height="18" rx="4" fill="#dd6b20"/>
+<circle cx="973.26" cy="373" r="5.5" fill="#13283d" stroke="#ffffff" stroke-width="1.5"/>
+<text x="1038" y="379" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">49.5%</text>
+<rect x="1155" y="364" width="285.00" height="18" rx="4" fill="#dd6b20"/>
+<text x="1448.0" y="379" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">512.0</text>
+<circle cx="55" cy="426" r="5" fill="#dd6b20"/>
+<text x="72" y="432" fill="#1f3449" font-size="17" font-weight="600" text-anchor="start">Two-Temperatures</text>
+<rect x="310" y="417" width="188.85" height="18" rx="4" fill="#dd6b20"/>
+<text x="506.8" y="432" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">2,783</text>
+<rect x="735" y="417" width="167.13" height="18" rx="4" fill="#dd6b20"/>
+<circle cx="1003.99" cy="426" r="5.5" fill="#13283d" stroke="#ffffff" stroke-width="1.5"/>
+<text x="1038" y="432" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">58.6%</text>
+<rect x="1155" y="417" width="285.00" height="18" rx="4" fill="#dd6b20"/>
+<text x="1448.0" y="432" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">512.0</text>
+<rect x="40" y="456" width="1530" height="46" rx="6" fill="#f7f9fc"/>
+<circle cx="55" cy="479" r="5" fill="#dd6b20"/>
+<text x="72" y="485" fill="#1f3449" font-size="17" font-weight="600" text-anchor="start">BoN-MMR</text>
+<rect x="310" y="470" width="169.91" height="18" rx="4" fill="#dd6b20"/>
+<text x="487.9" y="485" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">2,504</text>
+<rect x="735" y="470" width="115.02" height="18" rx="4" fill="#dd6b20"/>
+<circle cx="1020.00" cy="479" r="5.5" fill="#13283d" stroke="#ffffff" stroke-width="1.5"/>
+<text x="1038" y="485" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">40.4%</text>
+<rect x="1155" y="470" width="285.00" height="18" rx="4" fill="#dd6b20"/>
+<text x="1448.0" y="485" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">512.0</text>
+<circle cx="55" cy="532" r="5" fill="#2563a6"/>
+<text x="72" y="538" fill="#1f3449" font-size="17" font-weight="600" text-anchor="start">BoN</text>
+<rect x="310" y="523" width="162.18" height="18" rx="4" fill="#2563a6"/>
+<text x="480.2" y="538" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">2,390</text>
+<rect x="735" y="523" width="112.42" height="18" rx="4" fill="#2563a6"/>
+<circle cx="947.08" cy="532" r="5.5" fill="#13283d" stroke="#ffffff" stroke-width="1.5"/>
+<text x="1038" y="538" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">39.4%</text>
+<rect x="1155" y="523" width="285.00" height="18" rx="4" fill="#2563a6"/>
+<text x="1448.0" y="538" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">512.0</text>
+<rect x="40" y="562" width="1530" height="46" rx="6" fill="#f7f9fc"/>
+<circle cx="55" cy="585" r="5" fill="#2563a6"/>
+<text x="72" y="591" fill="#1f3449" font-size="17" font-weight="600" text-anchor="start">VGR</text>
+<rect x="310" y="576" width="102.40" height="18" rx="4" fill="#2563a6"/>
+<text x="420.4" y="591" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">1,509</text>
+<rect x="735" y="576" width="71.43" height="18" rx="4" fill="#2563a6"/>
+<circle cx="987.48" cy="585" r="5.5" fill="#13283d" stroke="#ffffff" stroke-width="1.5"/>
+<text x="1038" y="591" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">25.1%</text>
+<rect x="1155" y="576" width="17.81" height="18" rx="4" fill="#2563a6"/>
+<text x="1180.8" y="591" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">32.0</text>
+<circle cx="55" cy="638" r="5" fill="#2563a6"/>
+<text x="72" y="644" fill="#1f3449" font-size="17" font-weight="600" text-anchor="start">Base</text>
+<rect x="310" y="629" width="14.45" height="18" rx="4" fill="#2563a6"/>
+<text x="332.5" y="644" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">213</text>
+<rect x="735" y="629" width="9.15" height="18" rx="4" fill="#2563a6"/>
+<circle cx="901.83" cy="638" r="5.5" fill="#13283d" stroke="#ffffff" stroke-width="1.5"/>
+<text x="1038" y="644" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">3.2%</text>
+<rect x="1155" y="629" width="17.81" height="18" rx="4" fill="#2563a6"/>
+<text x="1180.8" y="644" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">32.0</text>
+<rect x="40" y="668" width="1530" height="46" rx="6" fill="#f7f9fc"/>
+<circle cx="55" cy="691" r="5" fill="#dd6b20"/>
+<text x="72" y="697" fill="#1f3449" font-size="17" font-weight="600" text-anchor="start">Temperature</text>
+<rect x="310" y="682" width="11.13" height="18" rx="4" fill="#dd6b20"/>
+<text x="329.1" y="697" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">164</text>
+<rect x="735" y="682" width="7.02" height="18" rx="4" fill="#dd6b20"/>
+<circle cx="877.56" cy="691" r="5.5" fill="#13283d" stroke="#ffffff" stroke-width="1.5"/>
+<text x="1038" y="697" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">2.5%</text>
+<rect x="1155" y="682" width="17.81" height="18" rx="4" fill="#dd6b20"/>
+<text x="1180.8" y="697" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">32.0</text>
+<circle cx="55" cy="744" r="5" fill="#dd6b20"/>
+<text x="72" y="750" fill="#1f3449" font-size="17" font-weight="600" text-anchor="start">VGR-SWR</text>
+<rect x="310" y="735" width="0.14" height="18" rx="4" fill="#dd6b20"/>
+<text x="318.1" y="750" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">2</text>
+<rect x="735" y="735" width="0.09" height="18" rx="4" fill="#dd6b20"/>
+<circle cx="875.73" cy="744" r="5.5" fill="#13283d" stroke="#ffffff" stroke-width="1.5"/>
+<text x="1038" y="750" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">&lt;0.1%</text>
+<rect x="1155" y="735" width="17.81" height="18" rx="4" fill="#dd6b20"/>
+<text x="1180.8" y="750" fill="#24364b" font-size="15" font-weight="600" text-anchor="start">32.0</text>
+<line x1="48" y1="826" x2="1567" y2="826" stroke="#cfdbe5" stroke-width="1"/>
+<text x="48" y="851" fill="#52677b" font-size="16" font-weight="400" text-anchor="start">Counts and rates use all outputs; computational cost differs by method.</text>
+<text x="48" y="881" fill="#52677b" font-size="16" font-weight="400" text-anchor="start">Logged model NFE excludes verifier cost. Results are from one run per method.</text>
+<text x="48" y="912" fill="#71869a" font-size="14" font-weight="400" text-anchor="start">Source: comparison.csv</text>
+</g></svg>

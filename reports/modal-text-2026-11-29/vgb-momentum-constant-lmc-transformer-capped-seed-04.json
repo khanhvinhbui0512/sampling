@@ -1,0 +1,21 @@
+{
+  "profile": "lmc-transformer",
+  "app": "sampling-paper-vgb",
+  "call_id": "fc-01M8PDV7QRQSH4QST6ZNV31QAV",
+  "method": "VGB-Momentum-Constant",
+  "mode": "capped",
+  "seeds": [
+    4,
+    5,
+    6,
+    7
+  ],
+  "questions": 300,
+  "output_dir": "outputs/text/paper-vgb-momentum-constant-300x8-seeds-04-07",
+  "verifier_path": null,
+  "timeout_hours": 5,
+  "gpu_spent_before_usd": 7.81739979,
+  "gpu_hour_rate_usd": 3.03,
+  "gpu_budget_estimate_with_margin_usd": 25.99739979,
+  "submitted_at_utc": "2026-11-30T14:30:51.551606+00:00"
+}

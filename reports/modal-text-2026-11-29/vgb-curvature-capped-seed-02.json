@@ -1,0 +1,18 @@
+{
+  "profile": "curvature",
+  "app": "sampling-paper-vgb",
+  "call_id": "fc-01M8MDEK4QJQP12711YY8R47CP",
+  "mode": "capped",
+  "seeds": [
+    2,
+    3,
+    4
+  ],
+  "questions": 300,
+  "output_dir": "outputs/text/paper-vgb-300x5",
+  "verifier_path": "outputs/text/paper-vgb/verifier_train.json",
+  "gpu_spent_before_usd": 0,
+  "gpu_hour_rate_usd": 3.03,
+  "gpu_budget_estimate_with_margin_usd": 24.24,
+  "submitted_at_utc": "2026-11-29T19:45:29.448574+00:00"
+}
