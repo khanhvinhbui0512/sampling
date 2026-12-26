@@ -289,8 +289,26 @@ def sdar_token_ids(model_name, tokenizer, eos=None):
     return mask_id, SDAR_STOP_IDS
 
 
+def use_aten_kernels():
+    """Route torch>=2.14 "native" DSL overrides back to the stock ATen kernels.
+
+    torch 2.14 sends some ops (e.g. the fp32 bmm outer product in SDAR's rotary
+    embedding) to Triton/CuteDSL kernels. Triton must compile a C helper, which
+    fails on CECS compute nodes (no Python.h). ATen/cuBLAS is also what the
+    upstream SDAR evaluation used.
+    """
+    try:
+        from torch._native import registry
+    except ImportError:
+        return False
+    registry.deregister_op_overrides(disable_dsl_names=["triton", "cutedsl"])
+    return True
+
+
 def load_adapter(model_name, settings, revision):
     import torch
+
+    use_aten_kernels()
     from transformers import AutoModelForCausalLM, AutoTokenizer, GenerationConfig
 
     from .flash_attn_shim import sdar_runtime
