@@ -295,7 +295,8 @@ def load_adapter(model_name, settings, revision):
 
     from .flash_attn_shim import sdar_runtime
 
-    model_kwargs = {"device_map": {"": 0}, "attn_implementation": "sdpa"}
+    # Single-GPU models load on CPU and move to cuda:0, so `accelerate` is not required.
+    model_kwargs = {"attn_implementation": "sdpa"}
     gpus = 1
     if model_name == "llada2mini":
         gpus = 2
@@ -323,6 +324,8 @@ def load_adapter(model_name, settings, revision):
         model = AutoModelForCausalLM.from_pretrained(
             settings.hub, **pinned, **model_kwargs, dtype=torch.bfloat16, use_safetensors=True,
         ).eval()
+        if "device_map" not in model_kwargs:
+            model = model.to("cuda:0")
     return adapter_class(model, tokenizer, settings, mask_id, stop_ids, backend=backend)
 
 
