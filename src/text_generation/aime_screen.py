@@ -1,0 +1,580 @@
+"""Screen block-diffusion chat checkpoints on the pinned AIME cohorts."""
+
+import argparse
+from collections import defaultdict
+from contextlib import contextmanager, nullcontext
+from dataclasses import asdict, dataclass, replace
+import fcntl
+from functools import cache
+import hashlib
+import json
+import math
+from pathlib import Path
+from statistics import mean
+from tempfile import NamedTemporaryFile
+from time import perf_counter
+from unittest.mock import patch
+
+from .math_base_benchmark import (
+    BENCHMARKS, extract_answer, grade_answer, load_benchmark, validate_question_slice,
+)
+from .paper_metrics import pass_at_k
+
+
+DATASETS = ("aime24", "aime25")
+MATH_INSTRUCTION = r"Please reason step by step, and put your final answer within \boxed{}."
+SDAR_MASK_ID = 151669
+SDAR_STOP_IDS = (151645, 151643)
+MAX_NEW_TOKENS = 16384
+PASS_K = (1, 2, 4, 8, 16)
+
+
+@dataclass(frozen=True)
+class DecodeSettings:
+    hub: str
+    block_length: int
+    steps: int
+    temperature: float
+    threshold: float
+    top_k: int | None
+    top_p: float | None
+
+
+MODELS = {
+    # JetAstra/SDAR generate.py, with the RCD paper's b64 AIME sampling settings.
+    "sdar8b": DecodeSettings("JetLM/SDAR-8B-Chat-b64", 64, 64, 0.6, 0.85, 0, 1.0),
+    # Gen-Verse/dLLM-RL configs/trado_eval.yaml and sample/jetengine_ext.
+    "trado8b": DecodeSettings("Gen-Verse/TraDo-8B-Instruct", 4, 4, 1.0, 0.9, 0, 1.0),
+    # inclusionAI/LLaDA2.0-mini model card and native generate defaults.
+    "llada2mini": DecodeSettings("inclusionAI/LLaDA2.0-mini", 32, 32, 0.0, 0.95, None, None),
+}
+
+
+@dataclass(frozen=True)
+class Generation:
+    text: str
+    token_ids: tuple[int, ...]
+    nfe: int
+    batch_forwards: int
+    hit_max_length: bool
+    stop_token_id: int | None = None
+
+    @property
+    def tokens_generated(self):
+        return len(self.token_ids)
+
+
+class ScreenAdapter:
+    """Decode one question batch and count its top-level model forwards."""
+
+    def __init__(self, model, tokenizer, settings, mask_id, stop_ids, *, backend=None):
+        self.model = model
+        self.tokenizer = tokenizer
+        self.settings = settings
+        self.mask_id = mask_id
+        self.stop_ids = frozenset(stop_ids)
+        self.backend = backend
+        self.nfe = 0
+
+    def _forward(self, input_ids, **kwargs):
+        self.nfe += 1
+        return self.model(input_ids, **kwargs)
+
+    def denoise_step(self, input_ids, **forward_kwargs):
+        """Return raw active-block logits for the supplied model inputs and cache.
+
+        For SDAR/TraDo, pass active block tokens and the frozen prefix cache.
+        For LLaDA2, pass the entire prefix through the active block.
+        """
+        return self._forward(input_ids, **forward_kwargs).logits[:, -self.settings.block_length:]
+
+    def render_prompt(self, question):
+        return self.tokenizer.apply_chat_template(
+            [{"role": "user", "content": f"{question}\n{MATH_INSTRUCTION}"}],
+            tokenize=False, add_generation_prompt=True,
+        )
+
+    def encode_prompt(self, question):
+        return self.tokenizer(self.render_prompt(question), add_special_tokens=False,
+                              return_tensors="pt")["input_ids"].to(self.model.device)
+
+    def generate(self, question, *, seed, max_new_tokens, batch_size=1, transform_logits=None):
+        """Decode identical prompts using one RNG seed per batch."""
+        import torch
+
+        input_ids = self.encode_prompt(question).expand(batch_size, -1)
+        self.nfe = 0
+        generator = torch.Generator(device=input_ids.device).manual_seed(seed)
+        with torch.inference_mode():
+            output, row_nfe = self._generate_tokens(
+                input_ids, max_new_tokens, transform_logits, generator,
+            )
+            continuations = output.tolist()
+        if self.nfe == 0:
+            raise RuntimeError("The adapter generated without a counted model forward")
+        results = []
+        for continuation, nfe in zip(continuations, row_nfe, strict=True):
+            end = next((i for i, token in enumerate(continuation) if token in self.stop_ids),
+                       len(continuation))
+            tokens = continuation[:min(end, max_new_tokens)]
+            generated = self.tokenizer.decode(tokens, skip_special_tokens=True,
+                                              clean_up_tokenization_spaces=False)
+            stop_id = continuation[end] if end < min(max_new_tokens, len(continuation)) else None
+            results.append(Generation(generated, tuple(tokens), nfe, self.nfe,
+                                      end >= max_new_tokens, stop_id))
+        return results
+
+    def _generate_tokens(self, input_ids, max_new_tokens, transform_logits, generator):
+        raise NotImplementedError
+
+
+class SDARAdapter(ScreenAdapter):
+    """JetAstra's KV-cached denoising loop with the threshold transfer rule."""
+
+    def __init__(self, *args, cache_factory=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if cache_factory is None:
+            from transformers import DynamicCache
+
+            cache_factory = DynamicCache
+        self.cache_factory = cache_factory
+
+    def render_prompt(self, question):
+        return self.tokenizer.apply_chat_template(
+            [{"role": "user", "content": f"{question}\n{MATH_INSTRUCTION}\n"}],
+            add_generation_prompt=True, tokenize=False,
+        )
+
+    def _generate_tokens(self, input_ids, max_new_tokens, transform_logits, generator):
+        import torch
+
+        size = self.settings.block_length
+        batch_size, prompt_length = input_ids.shape
+        prefill = prompt_length // size * size
+        limit = prompt_length + max_new_tokens
+        total = ((limit + size - 1) // size) * size
+        device = input_ids.device
+        positions = torch.arange(total, device=device).unsqueeze(0)
+        tokens = input_ids.new_full((batch_size, total), self.mask_id)
+        tokens[:, :prompt_length] = input_ids
+        kv = self.cache_factory()
+        active = torch.ones(batch_size, device=device, dtype=torch.bool)
+        row_nfe = torch.zeros(batch_size, device=device, dtype=torch.long)
+        stop_ids = tokens.new_tensor(sorted(self.stop_ids))
+
+        if prefill:
+            blocks = positions[:, :prefill] // size
+            attention = blocks[:, :, None] >= blocks[:, None, :]
+            self._forward(tokens[:, :prefill], attention_mask=attention,
+                          position_ids=positions[:, :prefill], past_key_values=kv,
+                          use_cache=True, store_kv=True)
+            row_nfe += 1
+
+        minimum, extra = divmod(size, self.settings.steps)
+        for start in range(prefill, total, size):
+            end = start + size
+            block = tokens[:, start:end]
+            # Finished rows still occupy cache slots for the remaining batch.
+            block[~active] = min(self.stop_ids)
+            # Every query in this block can see the entire cached prefix and block.
+            kwargs = {
+                "attention_mask": torch.ones((1, size, end), device=device, dtype=torch.bool),
+                "position_ids": positions[:, start:end],
+                "past_key_values": kv,
+                "use_cache": True,
+            }
+            for step in range(self.settings.steps):
+                masked = (block == self.mask_id) & active[:, None]
+                pending = masked.any(dim=-1)
+                if not pending.any().item():
+                    break
+                row_nfe += pending
+                logits = self.denoise_step(block, store_kv=False, **kwargs)
+                if transform_logits is not None:
+                    logits = transform_logits(logits)
+                logits = logits.reshape(-1, logits.shape[-1])
+                if self.settings.temperature != 1.0:
+                    logits = logits / self.settings.temperature
+                probs = logits.softmax(dim=-1)
+                candidates = torch.multinomial(probs, num_samples=1, generator=generator)
+                confidence = probs.gather(-1, candidates).reshape(batch_size, size)
+                confidence = confidence.masked_fill(~masked, -torch.inf)
+                high = confidence > self.settings.threshold
+                quota = minimum + (step < extra)
+                fallback = torch.zeros_like(high).scatter_(-1, confidence.topk(quota).indices, True)
+                transfer = torch.where(high.sum(dim=-1, keepdim=True) >= quota, high, fallback)
+                transfer &= masked
+                block[transfer] = candidates.reshape(batch_size, size)[transfer]
+            if ((block == self.mask_id) & active[:, None]).any().item():
+                raise RuntimeError(f"Denoising left mask tokens in the block at offset {start}")
+            self._forward(block, store_kv=True, **kwargs)
+            row_nfe += active
+            # Apply EOS after completing the block so earlier positions can still denoise.
+            generated = tokens[:, max(start, prompt_length):min(end, limit)]
+            active &= ~torch.isin(generated, stop_ids).any(dim=-1)
+            if not active.any().item():
+                break
+        return tokens[:, prompt_length:min(end, limit)], row_nfe.tolist()
+
+
+class TraDoAdapter(SDARAdapter):
+    """TraDo's JetEngine evaluation schedule executed on its SDAR HF backbone."""
+
+    def render_prompt(self, question):
+        return (f"<|im_start|>user\n{question}\n{MATH_INSTRUCTION}<|im_end|>\n"
+                "<|im_start|>assistant\n")
+
+
+class LLaDA2Adapter(ScreenAdapter):
+    """Untested native LLaDA2 generation, limited to one sequence at a time."""
+
+    def _generate_tokens(self, input_ids, max_new_tokens, transform_logits, generator):
+        import torch
+
+        if input_ids.shape[0] != 1:
+            raise ValueError("LLaDA2 supports only batch size 1")
+        torch.manual_seed(generator.initial_seed())
+        eos_id, = self.stop_ids
+        # The native early return searches for EOS across the entire sequence.
+        early_stop = not (input_ids == eos_id).any().item()
+        settings = self.settings
+        native_forward = self.model.forward
+        native_sample = self.model._sample_with_temperature_topk_topp
+
+        def counted_forward(*args, **kwargs):
+            self.nfe += 1
+            # Native generate recomputes the prefix and discards returned KV state.
+            return native_forward(*args, use_cache=False, **kwargs)
+
+        def sample_block(logits, temperature, top_k, top_p):
+            if transform_logits is not None:
+                logits = transform_logits(logits)
+            if temperature == 0:
+                # The documented greedy mode still calls multinomial upstream.
+                tokens = logits.argmax(dim=-1, keepdim=True)
+                confidence = logits.softmax(dim=-1).gather(-1, tokens)
+                return tokens.squeeze(-1), confidence.squeeze(-1)
+            return native_sample(logits, temperature=temperature, top_k=top_k, top_p=top_p)
+
+        def active_hidden_states(_module, args):
+            # The native loop consumes only the active block's vocabulary logits.
+            return (args[0][:, -settings.block_length:],)
+
+        with (patch.object(self.model, "forward", counted_forward),
+              patch.object(self.model, "_sample_with_temperature_topk_topp", sample_block),
+              self.model.get_output_embeddings().register_forward_pre_hook(active_hidden_states)):
+            output = self.model.generate(
+                inputs=input_ids, gen_length=max_new_tokens, block_length=settings.block_length,
+                steps=settings.steps, temperature=settings.temperature, top_k=settings.top_k,
+                top_p=settings.top_p, threshold=settings.threshold, minimal_topk=1,
+                eos_early_stop=early_stop, eos_id=eos_id, mask_id=self.mask_id,
+            )
+        prompt_length = input_ids.shape[1]
+        # Early EOS returns prompt + continuation; the normal path returns continuation.
+        if (early_stop and output.shape[1] > prompt_length
+                and output[0, -1].item() == eos_id
+                and output[:, :prompt_length].equal(input_ids)):
+            output = output[:, prompt_length:]
+        return output, [self.nfe]
+
+
+def sdar_token_ids(model_name, tokenizer, eos=None):
+    mask_id = tokenizer.convert_tokens_to_ids("<|MASK|>")
+    if mask_id != SDAR_MASK_ID:
+        raise ValueError(f"{model_name} must map <|MASK|> to {SDAR_MASK_ID}, got {mask_id}")
+    if model_name == "trado8b":
+        eos = tokenizer.convert_tokens_to_ids(["<|im_end|>", "<|endoftext|>"])
+    if not isinstance(eos, (list, tuple)) or tuple(eos) != SDAR_STOP_IDS:
+        raise ValueError(f"{model_name} must use EOS IDs {SDAR_STOP_IDS}, got {eos}")
+    return mask_id, SDAR_STOP_IDS
+
+
+def load_adapter(model_name, settings, revision):
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer, GenerationConfig
+
+    from .flash_attn_shim import sdar_runtime
+
+    model_kwargs = {"device_map": {"": 0}, "attn_implementation": "sdpa"}
+    gpus = 1
+    if model_name == "llada2mini":
+        gpus = 2
+        model_kwargs = {
+            "device_map": "auto",
+            "max_memory": {0: "24GiB", 1: "24GiB", "cpu": 0},
+            "attn_implementation": "sdpa",
+        }
+    if torch.cuda.device_count() < gpus:
+        raise RuntimeError(f"{model_name} requires {gpus} visible CUDA GPU(s)")
+    pinned = {"revision": revision, "code_revision": revision, "trust_remote_code": True}
+    tokenizer = AutoTokenizer.from_pretrained(settings.hub, **pinned)
+    if model_name == "llada2mini":
+        adapter_class = LLaDA2Adapter
+        mask_id, stop_ids = 156895, [156892]
+        runtime = nullcontext("sdpa")
+    else:
+        eos = None
+        if model_name == "sdar8b":
+            eos = GenerationConfig.from_pretrained(settings.hub, revision=revision).eos_token_id
+        mask_id, stop_ids = sdar_token_ids(model_name, tokenizer, eos)
+        adapter_class = TraDoAdapter if model_name == "trado8b" else SDARAdapter
+        runtime = sdar_runtime()
+    with runtime as backend:
+        model = AutoModelForCausalLM.from_pretrained(
+            settings.hub, **pinned, **model_kwargs, dtype=torch.bfloat16, use_safetensors=True,
+        ).eval()
+    return adapter_class(model, tokenizer, settings, mask_id, stop_ids, backend=backend)
+
+
+def chunk_seed(seed, prompt_id, chunk_index):
+    digest = hashlib.sha256(f"{seed}:{prompt_id}:{chunk_index}".encode()).digest()
+    return int.from_bytes(digest[:8], "big")
+
+
+def summarize(rows):
+    if not rows:
+        raise ValueError("Cannot summarize an empty sample set")
+    by_question = defaultdict(list)
+    for row in rows:
+        by_question[row["prompt_id"]].append(row["correct"])
+    n = len(next(iter(by_question.values())))
+    if any(len(results) != n for results in by_question.values()):
+        raise ValueError("Each question must have the same sample count")
+    counts = [sum(results) for results in by_question.values()]
+    pass_rates = {"1": mean(c / n for c in counts)}
+    pass_rates.update({str(k): mean(pass_at_k(c, n, k) for c in counts)
+                       for k in PASS_K if 1 < k <= n})
+    batches = {(row["prompt_id"], row["batch_chunk"]): row for row in rows}
+    return {
+        "questions": len(counts),
+        "samples_per_question": n,
+        "pass_at_k": pass_rates,
+        "parse_rate": mean(row["parsed"] for row in rows),
+        "truncation_rate": mean(row["hit_max_length"] for row in rows),
+        "mean_tokens": mean(row["tokens_generated"] for row in rows),
+        "mean_nfe": mean(row["nfe"] for row in rows),
+        "batch_forwards": sum(row["batch_forwards"] for row in batches.values()),
+        "wall_time_seconds": sum(row["seconds"] for row in batches.values()),
+    }
+
+
+@contextmanager
+def file_lock(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def atomic_write(path, contents):
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as temporary:
+        temporary_path = Path(temporary.name)
+        try:
+            temporary.write(contents)
+            temporary.close()
+            temporary_path.replace(path)
+        finally:
+            temporary_path.unlink(missing_ok=True)
+
+
+def write_json(path, data):
+    atomic_write(path, json.dumps(data, indent=2) + "\n")
+
+
+def pin_run(root, metadata):
+    path = root / "run.json"
+    with file_lock(root / "run.lock"):
+        if path.exists():
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            revision = saved.pop("model_revision")
+            saved.pop("backend", None)
+            saved.pop("question_0_prompts", None)
+            if saved != metadata:
+                raise ValueError(f"Run configuration conflicts with {path}")
+            return revision
+
+        from huggingface_hub import HfApi
+
+        revision = HfApi().model_info(metadata["decode"]["hub"], revision="main").sha
+        if not revision or len(revision) != 40:
+            raise RuntimeError("Hugging Face did not return a commit SHA for main")
+        write_json(path, {**metadata, "model_revision": revision})
+        return revision
+
+
+def audit_run(root, dataset, question, adapter):
+    path = root / "run.json"
+    with file_lock(root / "run.lock"):
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        prompts = saved.setdefault("question_0_prompts", {})
+        prompt = {"prompt_id": question["id"], "rendered_prompt": adapter.render_prompt(question["question"])}
+        if saved.setdefault("backend", adapter.backend) != adapter.backend:
+            raise ValueError(f"Backend conflicts with {path}")
+        if prompts.setdefault(dataset, prompt) != prompt:
+            raise ValueError(f"Rendered prompt for {dataset} conflicts with {path}")
+        write_json(path, saved)
+
+
+def read_rows(path):
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def question_path(directory, index):
+    return directory / "questions" / f"{index:02d}.jsonl"
+
+
+def run_shard(directory, dataset, examples, start, end, *, samples, batch, seed, max_new_tokens,
+              get_adapter):
+    """Checkpoint only complete questions, then publish the shard summary."""
+    shard = directory / "shards" / f"{start:02d}-{end:02d}.json"
+    with file_lock(shard.with_suffix(".lock")):
+        if shard.exists():
+            return shard
+
+        shard_rows = []
+        for index in range(start, end):
+            example = examples[index]
+            path = question_path(directory, index)
+            with file_lock(path.with_suffix(".lock")):
+                rows = read_rows(path)
+                prompt_id = example["id"]
+                if rows and (len(rows) != samples or any(
+                    (row["prompt_id"], row["sample_index"], row["batch_chunk"], row["seed"])
+                    != (prompt_id, i, i // batch, chunk_seed(seed, prompt_id, i // batch))
+                    for i, row in enumerate(rows)
+                )):
+                    raise ValueError(f"Conflicting saved samples in {path}")
+                if not rows:
+                    adapter = get_adapter()
+                    for chunk_index, first in enumerate(range(0, samples, batch)):
+                        draw_seed = chunk_seed(seed, prompt_id, chunk_index)
+                        size = min(batch, samples - first)
+                        started = perf_counter()
+                        generations = adapter.generate(
+                            example["question"], seed=draw_seed, max_new_tokens=max_new_tokens,
+                            batch_size=size,
+                        )
+                        seconds = perf_counter() - started
+                        if len(generations) != size:
+                            raise ValueError(f"Expected {size} generations for {prompt_id}")
+                        for i, generation in enumerate(generations, first):
+                            parsed, correct = grade_answer(dataset, generation.text, example["answer"])
+                            rows.append({
+                                "prompt_id": prompt_id,
+                                "sample_index": i,
+                                "batch_chunk": chunk_index,
+                                "seed": draw_seed,
+                                "generated_text": generation.text,
+                                "extracted_answer": extract_answer(generation.text),
+                                "parsed": parsed,
+                                "correct": correct,
+                                "tokens_generated": generation.tokens_generated,
+                                "nfe": generation.nfe,
+                                "batch_forwards": generation.batch_forwards,
+                                "seconds": seconds,
+                                "hit_max_length": generation.hit_max_length,
+                            })
+                    atomic_write(path, "".join(json.dumps(row) + "\n" for row in rows))
+                shard_rows.extend(rows)
+
+        write_json(shard, {"dataset": dataset, "start": start, "end": end,
+                           **summarize(shard_rows)})
+    return shard
+
+
+def publish_full_summaries(root, dataset, samples):
+    directory = root / dataset
+    questions = [read_rows(question_path(directory, i)) for i in range(BENCHMARKS[dataset].count)]
+    if any(len(rows) != samples for rows in questions):
+        return
+    rows = [row for question in questions for row in question]
+    write_json(directory / "summary.json", summarize(rows))
+    if all((root / name / "summary.json").exists() for name in DATASETS):
+        combined = [row for name in DATASETS for i in range(BENCHMARKS[name].count)
+                    for row in read_rows(question_path(root / name, i))]
+        write_json(root / "summary.json", summarize(combined))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", required=True, choices=MODELS)
+    parser.add_argument("--dataset", required=True, choices=DATASETS, action="append")
+    parser.add_argument("--samples", type=int, default=8)
+    parser.add_argument("--batch", type=int,
+                        help="Samples per batch (default: all samples, or 1 for LLaDA2)")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--max-new-tokens", type=int)
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--question-start", type=int)
+    parser.add_argument("--question-end", type=int)
+    parser.add_argument("--smoke", action="store_true",
+                        help="Run two questions per dataset with two samples and 256 tokens")
+    parser.add_argument("--temperature", type=float, help="LLaDA2-mini temperature override")
+    args = parser.parse_args(argv)
+    if args.smoke:
+        args.samples, args.max_new_tokens, args.question_start, args.question_end = 2, 256, 0, 2
+    if args.max_new_tokens is None:
+        args.max_new_tokens = {"sdar8b": 2048, "trado8b": 2000, "llada2mini": 8192}[args.model]
+    if args.samples < 1 or not 1 <= args.max_new_tokens <= MAX_NEW_TOKENS:
+        parser.error(f"Require samples >= 1 and max-new-tokens in 1..{MAX_NEW_TOKENS}")
+    if args.batch is not None and args.batch < 1:
+        parser.error("--batch must be positive")
+    if args.model == "llada2mini" and args.batch not in (None, 1):
+        parser.error("LLaDA2 supports only --batch 1")
+    batch = min(args.batch or args.samples, args.samples) if args.model != "llada2mini" else 1
+    settings = MODELS[args.model]
+    if args.temperature is not None:
+        if args.model != "llada2mini" or not math.isfinite(args.temperature) or args.temperature < 0:
+            parser.error("--temperature requires llada2mini and a finite nonnegative value")
+        settings = replace(settings, temperature=args.temperature or 0.0)
+    datasets = tuple(dict.fromkeys(args.dataset))
+    try:
+        slices = {name: validate_question_slice(BENCHMARKS[name].count, 1,
+                                                args.question_start, args.question_end)
+                  for name in datasets}
+    except ValueError as error:
+        parser.error(str(error))
+    run_name = (f"seed-{args.seed}-n{args.samples}-b{batch}-len{args.max_new_tokens}"
+                f"-t{settings.temperature}")
+    root = args.output_dir / args.model / run_name
+    revision = pin_run(root, {
+        "protocol": "aime-screen-v2",
+        "model": args.model,
+        "decode": asdict(settings),
+        "method": "Base",
+        "dtype": "bfloat16",
+        "batch_size": batch,
+        "seed": args.seed,
+        "samples": args.samples,
+        "max_new_tokens": args.max_new_tokens,
+        "math_instruction": MATH_INSTRUCTION,
+        "dataset_revisions": {name: BENCHMARKS[name].revision for name in DATASETS},
+    })
+
+    @cache
+    def get_adapter():
+        return load_adapter(args.model, settings, revision)
+
+    print(f"{settings.hub}@{revision} -> {root}", flush=True)
+    for dataset, (start, end) in slices.items():
+        directory = root / dataset
+        shard = directory / "shards" / f"{start:02d}-{end:02d}.json"
+        if not shard.exists():
+            examples = load_benchmark(dataset, BENCHMARKS[dataset].count)
+
+            @cache
+            def get_audited_adapter():
+                adapter = get_adapter()
+                audit_run(root, dataset, examples[0], adapter)
+                return adapter
+
+            run_shard(directory, dataset, examples, start, end, samples=args.samples, batch=batch,
+                      seed=args.seed, max_new_tokens=args.max_new_tokens, get_adapter=get_audited_adapter)
+        publish_full_summaries(root, dataset, args.samples)
+        print(shard, flush=True)
+
+
+if __name__ == "__main__":
+    main()

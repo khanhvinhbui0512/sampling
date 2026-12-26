@@ -104,3 +104,71 @@ python -m src.text_generation.math_base_benchmark \
   --dataset gsm8k:8 --seed 0 --seed 1 --seed 2 --seed 3 --seed 4 \
   --nfe-budget 1024 --output reports/llada-base-math-2026-12-12/gsm8k-seed-04/results.json
 ```
+
+## AIME candidate screen on CECS
+
+The one-GPU pilot covers both AIME years with eight samples per question.
+SDAR uses generation caps of 2,048 and 4,096 tokens. TraDo uses 2,000 and
+4,096 tokens. Each array task covers five questions for one model, year,
+and cap. The array runs one task at a time from `~/data/envs/mdmvgb`.
+
+```bash
+cd "${SAMPLING_REPO:-$HOME/data/sampling}"
+mkdir -p "$HOME/data/logs"
+quota -s
+sbatch jobs/cecs_aime_screen.sbatch
+# Smoke instead: two questions per model/year, two samples, 256 tokens.
+sbatch --array=0-3%1 jobs/cecs_aime_screen.sbatch --smoke
+```
+
+Both checkpoints take about 16.4 GB apiece. If the roughly 80 GB quota
+cannot hold both, use `--array=0-23%1` for SDAR, then
+`--array=24-47%1` for TraDo when there is space. Cache files are under
+`~/data/hf_cache`. LLaDA2-mini remains available through the CLI as an
+untested single-sequence adapter requiring two GPUs.
+
+Each question's samples share an unpadded batch by default. Set
+`AIME_BATCH=4` on the array submission to use chunks of at most four,
+or use `--batch 4` in the Python CLI. The CLI also accepts
+`--max-new-tokens` up to 16,384. Resubmit with the same settings to
+skip completed questions. An interrupted question is replayed from its
+deterministic batch seeds. Results are written under
+`~/data/outputs/cecs/aime_screen/<model>/<run>/`. The manifest records
+the checkpoint commit, backend, settings, and exact question-0 prompt
+for each year. JSONL rows record their chunk seed, per-row NFE, and
+shared batch forwards. The summaries count batch runtime and forwards
+once per chunk. Per-row NFE includes the shared prefill, denoising
+forwards while that row has masks, and cache writes for its active blocks.
+
+SDAR uses 64-token blocks, up to 64 steps, temperature 0.6, and dynamic
+confidence threshold 0.85 with top-k 0 and top-p 1.0. It renders the
+upstream chat template, including the trailing newline in user content.
+[SDAR generator](https://github.com/JetAstra/SDAR/blob/main/generate.py)
+[RCD AIME settings](https://arxiv.org/html/2601.22954v2#S4.SS1)
+
+TraDo uses the upstream raw prompt without a thinking prefix, 4-token
+blocks, up to 4 steps, temperature 1.0, dynamic confidence threshold
+0.9, top-k 0, and top-p 1.0. Its upstream cap is 2,000 tokens.
+[TraDo prompt](https://github.com/Gen-Verse/dLLM-RL/blob/main/sample/trado_sample.py)
+[TraDo eval config](https://github.com/Gen-Verse/dLLM-RL/blob/main/configs/trado_eval.yaml)
+
+The screen loads a local SDPA and RMSNorm shim if importing FlashAttention
+fails. An importable build still needs working kernels for the RTX 5090.
+Transformers 4.57.0 lacks the SDAR checkpoint's `LossKwargs` export. The
+runner supplies a temporary TypedDict alias during model loading.
+[Transformers 4.57.0 exports](https://github.com/huggingface/transformers/blob/v4.57.0/src/transformers/utils/__init__.py)
+
+Run the kernel comparisons and SDAR token parity check from the checkout
+on a CECS GPU allocation:
+
+```bash
+HF_HOME="$HOME/data/hf_cache" srun --partition=rtx5090 --qos=student \
+  --gres=gpu:1 --cpus-per-task=4 --mem=40G --time=01:00:00 \
+  "$HOME/data/envs/mdmvgb/bin/python" -m jobs.aime_shim_check
+```
+
+The reference is the verbatim definition slice from lines 8–185 of
+JetAstra's `generate.py` served from `main`. Its upstream Git commit could
+not be verified. The SHA-256 of the vendored definitions is
+`29cc1d96cffa3f6f31a5504ab64065fd7cce2415abbde2356a9ce2de743d0ffa`.
+[Upstream source](https://raw.githubusercontent.com/JetAstra/SDAR/main/generate.py)
