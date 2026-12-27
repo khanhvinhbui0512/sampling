@@ -78,6 +78,8 @@ class Generation:
 class ScreenAdapter:
     """Decode one question batch and count its top-level model forwards."""
 
+    prompt_style = "sdar"
+
     def __init__(self, model, tokenizer, settings, mask_id, stop_ids, *, backend=None):
         self.model = model
         self.tokenizer = tokenizer
@@ -106,7 +108,7 @@ class ScreenAdapter:
         )
 
     def encode_prompt(self, question):
-        return self.tokenizer(self.render_prompt(question), add_special_tokens=False,
+        return self.tokenizer(self.render_prompt(question), add_special_tokens=self.prompt_style == "rcd",
                               return_tensors="pt")["input_ids"].to(self.model.device)
 
     def generate(self, question, *, seed, max_new_tokens, batch_size=1, transform_logits=None):
@@ -123,16 +125,21 @@ class ScreenAdapter:
             continuations = output.tolist()
         if self.nfe == 0:
             raise RuntimeError("The adapter generated without a counted model forward")
+        rcd = self.prompt_style == "rcd"
         results = []
         for continuation, nfe in zip(continuations, row_nfe, strict=True):
-            end = next((i for i, token in enumerate(continuation) if token in self.stop_ids),
-                       len(continuation))
-            tokens = continuation[:min(end, max_new_tokens)]
+            limit = len(continuation) if rcd else min(max_new_tokens, len(continuation))
+            end = next((i for i, token in enumerate(continuation[:limit]) if token in self.stop_ids), limit)
+            stop_id = continuation[end] if end < limit else None
+            if rcd and stop_id is not None:
+                end += 1
+            tokens = continuation[:end]
             generated = self.tokenizer.decode(tokens, skip_special_tokens=True,
                                               clean_up_tokenization_spaces=False)
-            stop_id = continuation[end] if end < min(max_new_tokens, len(continuation)) else None
+            if rcd:
+                generated = generated.replace(self.tokenizer.mask_token, "")
             results.append(Generation(generated, tuple(tokens), nfe, self.nfe,
-                                      end >= max_new_tokens, stop_id))
+                                      stop_id is None and limit >= max_new_tokens, stop_id))
         return results
 
     def _generate_tokens(self, input_ids, max_new_tokens, transform_logits, generator):
@@ -150,8 +157,6 @@ class SDARAdapter(ScreenAdapter):
             cache_factory = DynamicCache
         self.cache_factory = cache_factory
 
-    prompt_style = "sdar"
-
     def render_prompt(self, question):
         if self.prompt_style == "rcd":
             content = RCD_QUERY_TEMPLATE.format(Question=question)
@@ -165,7 +170,9 @@ class SDARAdapter(ScreenAdapter):
     def _generate_tokens(self, input_ids, max_new_tokens, transform_logits, generator):
         import torch
 
+        rcd = self.prompt_style == "rcd"
         size = self.settings.block_length
+        temperature = self.settings.temperature
         batch_size, prompt_length = input_ids.shape
         prefill = prompt_length // size * size
         limit = prompt_length + max_new_tokens
@@ -191,8 +198,8 @@ class SDARAdapter(ScreenAdapter):
         for start in range(prefill, total, size):
             end = start + size
             block = tokens[:, start:end]
-            # Finished rows still occupy cache slots for the remaining batch.
-            block[~active] = min(self.stop_ids)
+            if not rcd:
+                block[~active] = min(self.stop_ids)
             # Every query in this block can see the entire cached prefix and block.
             kwargs = {
                 "attention_mask": torch.ones((1, size, end), device=device, dtype=torch.bool),
@@ -210,11 +217,14 @@ class SDARAdapter(ScreenAdapter):
                 if transform_logits is not None:
                     logits = transform_logits(logits)
                 logits = logits.reshape(-1, logits.shape[-1])
-                if self.settings.temperature != 1.0:
-                    logits = logits / self.settings.temperature
-                probs = logits.softmax(dim=-1)
+                probs = (logits if temperature == 1.0 else logits / temperature).softmax(dim=-1)
                 candidates = torch.multinomial(probs, num_samples=1, generator=generator)
+                if rcd and temperature != 1.0:
+                    # LightEval uses the unscaled distribution for token transfer.
+                    del probs
+                    probs = logits.softmax(dim=-1)
                 confidence = probs.gather(-1, candidates).reshape(batch_size, size)
+                del logits, probs
                 confidence = confidence.masked_fill(~masked, -torch.inf)
                 high = confidence > self.settings.threshold
                 quota = minimum + (step < extra)
@@ -227,11 +237,13 @@ class SDARAdapter(ScreenAdapter):
             self._forward(block, store_kv=True, **kwargs)
             row_nfe += active
             # Apply EOS after completing the block so earlier positions can still denoise.
-            generated = tokens[:, max(start, prompt_length):min(end, limit)]
+            # LightEval returns the rounded final block, including a stop beyond the token budget.
+            output_end = end if rcd else min(end, limit)
+            generated = tokens[:, max(start, prompt_length):output_end]
             active &= ~torch.isin(generated, stop_ids).any(dim=-1)
             if not active.any().item():
                 break
-        return tokens[:, prompt_length:min(end, limit)], row_nfe.tolist()
+        return tokens[:, prompt_length:output_end], row_nfe.tolist()
 
 
 class TraDoAdapter(SDARAdapter):
@@ -322,7 +334,7 @@ def use_aten_kernels():
     return True
 
 
-def load_adapter(model_name, settings, revision):
+def load_adapter(model_name, settings, revision, *, prompt_style="sdar"):
     import torch
 
     use_aten_kernels()
@@ -353,6 +365,10 @@ def load_adapter(model_name, settings, revision):
         if model_name == "sdar8b":
             eos = GenerationConfig.from_pretrained(settings.hub, revision=revision).eos_token_id
         mask_id, stop_ids = sdar_token_ids(model_name, tokenizer, eos)
+        if prompt_style == "rcd":
+            stop_ids = (tokenizer.eos_token_id,)
+            tokenizer.pad_token_id = mask_id
+            tokenizer.padding_side = "right"
         adapter_class = TraDoAdapter if model_name == "trado8b" else SDARAdapter
         runtime = sdar_runtime()
     with runtime as backend:
@@ -361,7 +377,9 @@ def load_adapter(model_name, settings, revision):
         ).eval()
         if "device_map" not in model_kwargs:
             model = model.to("cuda:0")
-    return adapter_class(model, tokenizer, settings, mask_id, stop_ids, backend=backend)
+    adapter = adapter_class(model, tokenizer, settings, mask_id, stop_ids, backend=backend)
+    adapter.prompt_style = prompt_style
+    return adapter
 
 
 def chunk_seed(seed, prompt_id, chunk_index):
@@ -465,8 +483,23 @@ def audit_run(root, dataset, question, adapter):
         write_json(path, saved)
 
 
-def grade_math_verify(generation, answer):
-    """lighteval avg@n scorer: Expr+Latex extraction on gold and prediction, then verify."""
+@cache
+def rcd_math_scorer():
+    from lighteval.metrics.metrics import Metrics
+
+    return Metrics.avg_at_n_math(sample_params={"n": 1}).sample_level_fn
+
+
+def rcd_scorer_name():
+    try:
+        rcd_math_scorer()
+    except (ImportError, AttributeError):
+        return "math-verify-standalone"
+    return "lighteval-avg-at-n-math"
+
+
+def _standalone_math_verify(generation, answer):
+    """Fallback when the RCD LightEval fork is absent: Expr+Latex extraction, precision 6."""
     from math_verify import ExprExtractionConfig, LatexExtractionConfig, parse, verify
 
     targets = [ExprExtractionConfig(), LatexExtractionConfig()]
@@ -478,18 +511,30 @@ def grade_math_verify(generation, answer):
         return False
 
 
+def grade_math_verify(generation, answer):
+    """Score one draw with the RCD LightEval fork's AIME metric (standalone fallback)."""
+    if rcd_scorer_name() != "lighteval-avg-at-n-math":
+        return _standalone_math_verify(generation, answer)
+    from lighteval.models.model_output import ModelResponse
+    from lighteval.tasks.requests import Doc
+
+    doc = Doc(query="", choices=[answer], gold_index=0)
+    # AvgAtN indexes ModelResponse, which takes its raw decoded text.
+    return bool(rcd_math_scorer().compute(doc, ModelResponse(text=[generation])))
+
+
 def load_rcd_aime25():
     """yentinglin/aime_2025 in the same seeded order and id scheme as load_benchmark."""
     import numpy as np
     from datasets import load_dataset
 
     hub, revision, split = RCD_AIME25
-    rows = list(load_dataset(hub, split=split, revision=revision))
+    rows = list(load_dataset(hub, "default", split=split, revision=revision))
     if len(rows) != BENCHMARKS["aime25"].count:
         raise RuntimeError(f"Expected 30 rows in {hub}, got {len(rows)}")
     order = np.random.RandomState(42).choice(len(rows), len(rows), replace=False)
     return [{"id": f"aime25-{int(i)}", "question": rows[int(i)]["problem"],
-             "answer": str(rows[int(i)]["answer"]).strip()} for i in order]
+             "answer": rows[int(i)]["answer"]} for i in order]
 
 
 def read_rows(path):
@@ -594,13 +639,13 @@ def main(argv=None):
     parser.add_argument("--temperature", type=float, help="LLaDA2-mini temperature override")
     parser.add_argument("--prompt-style", choices=PROMPT_STYLES, default="sdar",
                         help="rcd: RCD paper protocol (lighteval prompt, yentinglin AIME25, "
-                             "math-verify scoring); sdar8b only")
+                             "LightEval scoring); sdar8b only")
     args = parser.parse_args(argv)
     rcd = args.prompt_style == "rcd"
     if rcd and args.model != "sdar8b":
         parser.error("--prompt-style rcd requires --model sdar8b")
     if rcd:
-        import math_verify  # noqa: F401  (fail before loading the model)
+        import math_verify  # noqa: F401  (fallback scorer; fail before loading the model)
     if args.smoke:
         args.samples, args.max_new_tokens, args.question_start, args.question_end = 2, 256, 0, 2
     if args.max_new_tokens is None:
@@ -625,8 +670,11 @@ def main(argv=None):
     except ValueError as error:
         parser.error(str(error))
     run_name = (f"seed-{args.seed}-n{args.samples}-b{batch}-len{args.max_new_tokens}"
-                f"-t{settings.temperature}" + ("-rcd" if rcd else ""))
+                f"-t{settings.temperature}" + ("-rcd-v2" if rcd else ""))
     root = args.output_dir / args.model / run_name
+    dataset_revisions = {name: BENCHMARKS[name].revision for name in DATASETS}
+    if rcd:
+        dataset_revisions["aime25"] = RCD_AIME25[1]
     revision = pin_run(root, {
         "protocol": "aime-screen-v2",
         "model": args.model,
@@ -638,16 +686,14 @@ def main(argv=None):
         "samples": args.samples,
         "max_new_tokens": args.max_new_tokens,
         "math_instruction": MATH_INSTRUCTION,
-        "dataset_revisions": {name: BENCHMARKS[name].revision for name in DATASETS},
+        "dataset_revisions": dataset_revisions,
         **({"prompt_style": "rcd", "rcd_query_template": RCD_QUERY_TEMPLATE,
-            "aime25_source": list(RCD_AIME25), "secondary_grader": "math-verify"} if rcd else {}),
+            "aime25_source": list(RCD_AIME25), "secondary_grader": rcd_scorer_name()} if rcd else {}),
     })
 
     @cache
     def get_adapter():
-        adapter = load_adapter(args.model, settings, revision)
-        adapter.prompt_style = args.prompt_style
-        return adapter
+        return load_adapter(args.model, settings, revision, prompt_style=args.prompt_style)
 
     print(f"{settings.hub}@{revision} -> {root}", flush=True)
     for dataset, (start, end) in slices.items():

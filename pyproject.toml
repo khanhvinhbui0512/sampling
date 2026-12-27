@@ -35,6 +35,11 @@ dependencies = [
   "tqdm",
 ]
 
+[project.optional-dependencies]
+rcd = [
+  "lighteval @ git+https://github.com/yuezhouhu/residual-context-diffusion.git@be06f0f79ac94b3c329e85bf94dbb6c3c96d36a3#subdirectory=seqd-sdar/lighteval",
+]
+
 [tool.setuptools]
 package-dir = {"" = "."}
 

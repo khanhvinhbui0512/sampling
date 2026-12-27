@@ -317,6 +317,8 @@ def test_math_verify_grading_and_summary():
     assert grade_math_verify("so Therefore, the final answer is: $\\boxed{33}$. I hope it is correct", "33")
     assert not grade_math_verify("Therefore, the final answer is: $\\boxed{34}$.", "33")
     assert not grade_math_verify("no answer here", "33")
+    assert grade_math_verify(r"<think>Therefore, the final answer is: $\boxed{33}$. I hope it is correct</think>",
+                             "033")
     rows = [{"prompt_id": "q", "sample_index": i, "batch_chunk": 0, "correct": i == 0,
              "correct_math_verify": i < 2, "parsed": True, "hit_max_length": False,
              "tokens_generated": 1, "nfe": 1, "batch_forwards": 1, "seconds": 1.0} for i in range(4)]
