@@ -8,6 +8,7 @@ import fcntl
 from functools import cache
 import hashlib
 import json
+import os
 import math
 from pathlib import Path
 from statistics import mean
@@ -414,9 +415,11 @@ def pin_run(root, metadata):
                 raise ValueError(f"Run configuration conflicts with {path}")
             return revision
 
-        from huggingface_hub import HfApi
+        revision = os.environ.get("AIME_MODEL_REVISION")
+        if not revision:
+            from huggingface_hub import HfApi
 
-        revision = HfApi().model_info(metadata["decode"]["hub"], revision="main").sha
+            revision = HfApi().model_info(metadata["decode"]["hub"], revision="main").sha
         if not revision or len(revision) != 40:
             raise RuntimeError("Hugging Face did not return a commit SHA for main")
         write_json(path, {**metadata, "model_revision": revision})
