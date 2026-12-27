@@ -30,6 +30,19 @@ case "${1:-}" in
         dataset="${datasets[task % 2]}"
         screen_args=(--smoke)
         ;;
+    --rcd)
+        # RCD paper (arXiv 2601.22954) Table 1 SDAR-8B-b64 Chat row: 1024 tokens, 16 samples.
+        if ((task >= 12)); then
+            exit 0
+        fi
+        model=sdar8b
+        dataset="${datasets[task / 6]}"
+        start=$(( (task % 6) * 5 ))
+        screen_args=(
+            --prompt-style rcd --samples 16 --max-new-tokens 1024
+            --question-start "$start" --question-end "$((start + 5))"
+        )
+        ;;
     "")
         models=(sdar8b sdar8b trado8b trado8b)
         budgets=(2048 4096 2000 4096)
@@ -43,7 +56,7 @@ case "${1:-}" in
             --question-start "$start" --question-end "$((start + 5))"
         )
         ;;
-    *) printf 'Expected no argument or --smoke\n' >&2; exit 2 ;;
+    *) printf 'Expected no argument, --smoke or --rcd\n' >&2; exit 2 ;;
 esac
 
 repo="${SAMPLING_REPO:-$HOME/data/sampling}"

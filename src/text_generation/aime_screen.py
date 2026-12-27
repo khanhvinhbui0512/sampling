@@ -28,6 +28,16 @@ SDAR_MASK_ID = 151669
 SDAR_STOP_IDS = (151645, 151643)
 MAX_NEW_TOKENS = 16384
 PASS_K = (1, 2, 4, 8, 16)
+PROMPT_STYLES = ("sdar", "rcd")
+# RCD (arXiv 2601.22954) evaluates SDAR Chat with lighteval's aime_prompt_fn under the chat
+# template (seqd-sdar/lighteval/src/lighteval/tasks/default_prompts.py), verbatim.
+RCD_QUERY_TEMPLATE = """
+Solve the following math problem efficiently and clearly.  The last line of your response should be of the following format: 'Therefore, the final answer is: $\\boxed{{ANSWER}}$. I hope it is correct' (without quotes) where ANSWER is just the final number or expression that solves the problem. Think step by step before answering.
+
+{Question}
+""".strip()
+# lighteval's aime25 tasks read yentinglin/aime_2025; its AIME II wording differs from opencompass.
+RCD_AIME25 = ("yentinglin/aime_2025", "6f71d77b0b89b9dabe07ab466c51df33f514df7f", "train")
 
 
 @dataclass(frozen=True)
@@ -140,9 +150,15 @@ class SDARAdapter(ScreenAdapter):
             cache_factory = DynamicCache
         self.cache_factory = cache_factory
 
+    prompt_style = "sdar"
+
     def render_prompt(self, question):
+        if self.prompt_style == "rcd":
+            content = RCD_QUERY_TEMPLATE.format(Question=question)
+        else:
+            content = f"{question}\n{MATH_INSTRUCTION}\n"
         return self.tokenizer.apply_chat_template(
-            [{"role": "user", "content": f"{question}\n{MATH_INSTRUCTION}\n"}],
+            [{"role": "user", "content": content}],
             add_generation_prompt=True, tokenize=False,
         )
 
@@ -367,6 +383,15 @@ def summarize(rows):
     pass_rates.update({str(k): mean(pass_at_k(c, n, k) for c in counts)
                        for k in PASS_K if 1 < k <= n})
     batches = {(row["prompt_id"], row["batch_chunk"]): row for row in rows}
+    extra = {}
+    if all("correct_math_verify" in row for row in rows):
+        verified = defaultdict(list)
+        for row in rows:
+            verified[row["prompt_id"]].append(row["correct_math_verify"])
+        extra["pass_at_k_math_verify"] = {"1": mean(sum(r) / n for r in verified.values())}
+        extra["pass_at_k_math_verify"].update({
+            str(k): mean(pass_at_k(sum(r), n, k) for r in verified.values())
+            for k in PASS_K if 1 < k <= n})
     return {
         "questions": len(counts),
         "samples_per_question": n,
@@ -377,6 +402,7 @@ def summarize(rows):
         "mean_nfe": mean(row["nfe"] for row in rows),
         "batch_forwards": sum(row["batch_forwards"] for row in batches.values()),
         "wall_time_seconds": sum(row["seconds"] for row in batches.values()),
+        **extra,
     }
 
 
@@ -439,6 +465,33 @@ def audit_run(root, dataset, question, adapter):
         write_json(path, saved)
 
 
+def grade_math_verify(generation, answer):
+    """lighteval avg@n scorer: Expr+Latex extraction on gold and prediction, then verify."""
+    from math_verify import ExprExtractionConfig, LatexExtractionConfig, parse, verify
+
+    targets = [ExprExtractionConfig(), LatexExtractionConfig()]
+    try:
+        gold = parse(answer, extraction_config=targets)
+        pred = parse(generation, extraction_config=targets)
+        return bool(gold and pred and verify(gold, pred, float_rounding=6))
+    except Exception:
+        return False
+
+
+def load_rcd_aime25():
+    """yentinglin/aime_2025 in the same seeded order and id scheme as load_benchmark."""
+    import numpy as np
+    from datasets import load_dataset
+
+    hub, revision, split = RCD_AIME25
+    rows = list(load_dataset(hub, split=split, revision=revision))
+    if len(rows) != BENCHMARKS["aime25"].count:
+        raise RuntimeError(f"Expected 30 rows in {hub}, got {len(rows)}")
+    order = np.random.RandomState(42).choice(len(rows), len(rows), replace=False)
+    return [{"id": f"aime25-{int(i)}", "question": rows[int(i)]["problem"],
+             "answer": str(rows[int(i)]["answer"]).strip()} for i in order]
+
+
 def read_rows(path):
     if not path.exists():
         return []
@@ -450,7 +503,7 @@ def question_path(directory, index):
 
 
 def run_shard(directory, dataset, examples, start, end, *, samples, batch, seed, max_new_tokens,
-              get_adapter):
+              get_adapter, math_verify=False):
     """Checkpoint only complete questions, then publish the shard summary."""
     shard = directory / "shards" / f"{start:02d}-{end:02d}.json"
     with file_lock(shard.with_suffix(".lock")):
@@ -500,6 +553,9 @@ def run_shard(directory, dataset, examples, start, end, *, samples, batch, seed,
                                 "seconds": seconds,
                                 "hit_max_length": generation.hit_max_length,
                             })
+                            if math_verify:
+                                rows[-1]["correct_math_verify"] = grade_math_verify(
+                                    generation.text, example["answer"])
                     atomic_write(path, "".join(json.dumps(row) + "\n" for row in rows))
                 shard_rows.extend(rows)
 
@@ -536,7 +592,15 @@ def main(argv=None):
     parser.add_argument("--smoke", action="store_true",
                         help="Run two questions per dataset with two samples and 256 tokens")
     parser.add_argument("--temperature", type=float, help="LLaDA2-mini temperature override")
+    parser.add_argument("--prompt-style", choices=PROMPT_STYLES, default="sdar",
+                        help="rcd: RCD paper protocol (lighteval prompt, yentinglin AIME25, "
+                             "math-verify scoring); sdar8b only")
     args = parser.parse_args(argv)
+    rcd = args.prompt_style == "rcd"
+    if rcd and args.model != "sdar8b":
+        parser.error("--prompt-style rcd requires --model sdar8b")
+    if rcd:
+        import math_verify  # noqa: F401  (fail before loading the model)
     if args.smoke:
         args.samples, args.max_new_tokens, args.question_start, args.question_end = 2, 256, 0, 2
     if args.max_new_tokens is None:
@@ -561,7 +625,7 @@ def main(argv=None):
     except ValueError as error:
         parser.error(str(error))
     run_name = (f"seed-{args.seed}-n{args.samples}-b{batch}-len{args.max_new_tokens}"
-                f"-t{settings.temperature}")
+                f"-t{settings.temperature}" + ("-rcd" if rcd else ""))
     root = args.output_dir / args.model / run_name
     revision = pin_run(root, {
         "protocol": "aime-screen-v2",
@@ -575,18 +639,25 @@ def main(argv=None):
         "max_new_tokens": args.max_new_tokens,
         "math_instruction": MATH_INSTRUCTION,
         "dataset_revisions": {name: BENCHMARKS[name].revision for name in DATASETS},
+        **({"prompt_style": "rcd", "rcd_query_template": RCD_QUERY_TEMPLATE,
+            "aime25_source": list(RCD_AIME25), "secondary_grader": "math-verify"} if rcd else {}),
     })
 
     @cache
     def get_adapter():
-        return load_adapter(args.model, settings, revision)
+        adapter = load_adapter(args.model, settings, revision)
+        adapter.prompt_style = args.prompt_style
+        return adapter
 
     print(f"{settings.hub}@{revision} -> {root}", flush=True)
     for dataset, (start, end) in slices.items():
         directory = root / dataset
         shard = directory / "shards" / f"{start:02d}-{end:02d}.json"
         if not shard.exists():
-            examples = load_benchmark(dataset, BENCHMARKS[dataset].count)
+            if rcd and dataset == "aime25":
+                examples = load_rcd_aime25()
+            else:
+                examples = load_benchmark(dataset, BENCHMARKS[dataset].count)
 
             @cache
             def get_audited_adapter():
@@ -595,7 +666,8 @@ def main(argv=None):
                 return adapter
 
             run_shard(directory, dataset, examples, start, end, samples=args.samples, batch=batch,
-                      seed=args.seed, max_new_tokens=args.max_new_tokens, get_adapter=get_audited_adapter)
+                      seed=args.seed, max_new_tokens=args.max_new_tokens, get_adapter=get_audited_adapter,
+                      math_verify=rcd)
         publish_full_summaries(root, dataset, args.samples)
         print(shard, flush=True)
 

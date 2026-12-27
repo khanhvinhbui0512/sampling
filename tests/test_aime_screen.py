@@ -282,3 +282,46 @@ def test_metrics_count_shared_batch_costs_once():
     assert summary["mean_nfe"] == 2.5
     assert summary["batch_forwards"] == 16
     assert summary["wall_time_seconds"] == 1
+
+
+RCD_USER = (
+    "Solve the following math problem efficiently and clearly.  The last line of your response "
+    "should be of the following format: 'Therefore, the final answer is: $\\boxed{ANSWER}$. I hope "
+    "it is correct' (without quotes) where ANSWER is just the final number or expression that "
+    "solves the problem. Think step by step before answering.\n\nA problem"
+)
+
+
+def test_rcd_prompt_matches_lighteval_aime_prompt():
+    tokenizer = FakeTokenizer()
+    sdar = SDARAdapter(None, tokenizer, MODELS["sdar8b"], 0, [3], cache_factory=dict, backend="shim")
+    sdar.prompt_style = "rcd"
+    assert sdar.render_prompt("A problem") == "<user>" + RCD_USER + "</user><assistant>"
+    assert tokenizer.templates == [
+        ([{"role": "user", "content": RCD_USER}], {"add_generation_prompt": True, "tokenize": False})
+    ]
+
+
+def test_rcd_style_rejected_for_other_models(tmp_path):
+    from src.text_generation.aime_screen import main
+
+    with pytest.raises(SystemExit):
+        main(["--model", "trado8b", "--dataset", "aime24", "--output-dir", str(tmp_path),
+              "--prompt-style", "rcd"])
+
+
+def test_math_verify_grading_and_summary():
+    pytest.importorskip("math_verify")
+    from src.text_generation.aime_screen import grade_math_verify
+
+    assert grade_math_verify("so Therefore, the final answer is: $\\boxed{33}$. I hope it is correct", "33")
+    assert not grade_math_verify("Therefore, the final answer is: $\\boxed{34}$.", "33")
+    assert not grade_math_verify("no answer here", "33")
+    rows = [{"prompt_id": "q", "sample_index": i, "batch_chunk": 0, "correct": i == 0,
+             "correct_math_verify": i < 2, "parsed": True, "hit_max_length": False,
+             "tokens_generated": 1, "nfe": 1, "batch_forwards": 1, "seconds": 1.0} for i in range(4)]
+    summary = summarize(rows)
+    assert summary["pass_at_k"]["1"] == 0.25
+    assert summary["pass_at_k_math_verify"]["1"] == 0.5
+    assert "pass_at_k_math_verify" not in summarize([{k: v for k, v in r.items()
+                                                       if k != "correct_math_verify"} for r in rows])
