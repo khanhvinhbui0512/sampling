@@ -24,7 +24,8 @@ PROJECT_DIR = Path("/root/sampling")
 VOLUME_DIR = Path("/vol")
 HF_HOME = VOLUME_DIR / "hf"
 GPU = os.environ.get("MODAL_GPU", "H100")
-TIMEOUT = 8 * 3600
+TIMEOUT = int(float(os.environ.get("MODAL_TIMEOUT_HOURS", "2")) * 3600)  # bounds the worst-case spend
+MEMORY_MIB = int(os.environ.get("MODAL_MEMORY_GIB", "48")) * 1024
 SDAR = ("JetLM/SDAR-8B-Chat-b64", "421b64ca04e1ca4d84faddb0fc7ab89e1dc25066")
 PRM = ("Qwen/Qwen2.5-Math-PRM-7B", "0610740060112df12585d00a1c5f4624d2f59051")
 
@@ -102,7 +103,7 @@ def assets():
         volume.commit()
 
 
-@app.function(image=image, volumes=volumes, cpu=8, gpu=GPU, memory=131072, timeout=TIMEOUT)
+@app.function(image=image, volumes=volumes, cpu=8, gpu=GPU, memory=MEMORY_MIB, timeout=TIMEOUT)
 def gpu_module(module, args):
     volume.reload()
     try:
