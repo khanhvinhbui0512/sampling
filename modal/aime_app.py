@@ -122,6 +122,11 @@ def cpu_module(module, args):
 
 
 @app.local_entrypoint()
-def main(module: str, args: str = "", cpu: bool = False):
-    print(f"source {SOURCE_COMMIT} gpu {'none' if cpu else GPU}", flush=True)
-    (cpu_module if cpu else gpu_module).remote(module, shlex.split(args))
+def main(module: str, args: str = "", cpu: bool = False, spawn: bool = False):
+    """--spawn (with `modal run --detach`) returns at once; the call keeps running without this client."""
+    print(f"source {SOURCE_COMMIT} gpu {'none' if cpu else GPU} timeout {TIMEOUT}s", flush=True)
+    function = cpu_module if cpu else gpu_module
+    if spawn:
+        print(f"spawned {function.spawn(module, shlex.split(args)).object_id}", flush=True)
+    else:
+        function.remote(module, shlex.split(args))
