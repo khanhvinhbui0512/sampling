@@ -21,10 +21,12 @@ from ..aime_screen import (
 )
 from ..math_base_benchmark import extract_answer, grade_answer
 from .data import Problem, load_problem_pool, source_revisions
-from .features import rollout_snapshots
+from .features import DenoisingTrace, rollout_snapshots, select_trajectory_states
 
 
-PROTOCOL = "sdar-8b-value-v1"
+LEGACY_PROTOCOL = "sdar-8b-value-v1"
+PROTOCOL = "sdar-8b-value-v2"
+MASKED_SOURCES = ("trajectory", "random")
 SDAR_REVISION = "421b64ca04e1ca4d84faddb0fc7ab89e1dc25066"
 SETTINGS = MODELS["sdar8b"]
 
@@ -61,34 +63,52 @@ def question_path(root, index):
 
 
 @torch.inference_mode()
-def generate_committed(adapter, question, *, seed, max_new_tokens, batch_size):
-    """Capture the exact prefill and committed blocks from the existing adapter."""
+def generate_committed(adapter, question, *, seed, max_new_tokens, batch_size, capture_trajectory=True):
+    """Capture commits and optionally the inputs to each denoising forward."""
     committed = []
+    committed_length = 0
+    block_starts = []
+    denoising_inputs = []
 
     def capture(_model, args, kwargs):
-        if kwargs.get("store_kv"):
-            committed.append(args[0].clone())
+        nonlocal committed_length
+        block = args[0]
+        if kwargs.get("store_kv") is True:
+            committed.append(block.clone())
+            committed_length += block.shape[1]
+        elif capture_trajectory and kwargs.get("store_kv") is False:
+            # Prefill contains only complete blocks. The prompt tail is already in this block.
+            block_starts.append(committed_length)
+            # Copy the view before the sampler fills more tokens in place.
+            denoising_inputs.append(block.to(dtype=torch.int32, copy=True))
 
     with adapter.model.register_forward_pre_hook(capture, with_kwargs=True):
         outputs = adapter.generate(question, seed=seed, max_new_tokens=max_new_tokens, batch_size=batch_size)
-    return outputs, torch.cat(committed, dim=1)
+    trace = None
+    if denoising_inputs:
+        # Transfer once per batch after sampling, outside the denoising loop.
+        trace = DenoisingTrace(block_starts, torch.stack(denoising_inputs).cpu())
+    return outputs, torch.cat(committed, dim=1), trace
 
 
-def collect_question(adapter, problem, *, samples, batch, seed, max_new_tokens, masked_snapshots):
+def collect_question(adapter, problem, *, samples, batch, seed, max_new_tokens, masked_snapshots,
+                     masked_source="trajectory"):
     prompt_length = adapter.encode_prompt(problem.question).shape[1]
     backbone = adapter.model.get_decoder()
     block_size = adapter.settings.block_length
     rows = []
     arrays = {key: [] for key in (
         "features", "labels", "prefix_tokens", "prefix_frac", "mask_frac", "block_index", "is_masked",
-        "problem_id", "sample_index",
+        "problem_id", "sample_index", "trajectory_step",
     )}
     for chunk, first in enumerate(range(0, samples, batch)):
         draw_seed = chunk_seed(seed, problem.id, chunk)
         size = min(batch, samples - first)
         started = perf_counter()
-        draws, committed = generate_committed(adapter, problem.question, seed=draw_seed,
-                                              max_new_tokens=max_new_tokens, batch_size=size)
+        draws, committed, trace = generate_committed(
+            adapter, problem.question, seed=draw_seed, max_new_tokens=max_new_tokens, batch_size=size,
+            capture_trajectory=masked_source == "trajectory" and masked_snapshots > 0,
+        )
         rollout_seconds = perf_counter() - started
         if len(draws) != size:
             raise ValueError(f"Expected {size} samples for {problem.id}")
@@ -103,10 +123,19 @@ def collect_question(adapter, problem, *, samples, batch, seed, max_new_tokens, 
             if tokens.shape[1] != terminal_end:
                 raise ValueError(f"Missing committed tokens for {problem.id}, sample {sample_index}")
             feature_start = perf_counter()
+            if masked_source == "trajectory":
+                states = select_trajectory_states(
+                    trace, offset, prompt_length=prompt_length, answer_end=answer_end,
+                    mask_id=adapter.mask_id, count=masked_snapshots,
+                )
+                rng = None
+            else:
+                states = None
+                rng = random.Random(chunk_seed(draw_seed, "snapshots", sample_index))
             snapshots = rollout_snapshots(
                 backbone, tokens, prompt_length=prompt_length, answer_length=draw.tokens_generated,
                 block_size=block_size, mask_id=adapter.mask_id, masked_snapshots=masked_snapshots,
-                cache_factory=adapter.cache_factory, rng=random.Random(chunk_seed(draw_seed, "snapshots", sample_index)),
+                cache_factory=adapter.cache_factory, rng=rng, trajectory_states=states,
             )
             features = torch.stack([snapshot.features for snapshot in snapshots]).to(
                 device="cpu", dtype=torch.float16,
@@ -116,7 +145,7 @@ def collect_question(adapter, problem, *, samples, batch, seed, max_new_tokens, 
             arrays["labels"].extend([int(correct)] * count)
             arrays["problem_id"].extend([problem.id] * count)
             arrays["sample_index"].extend([sample_index] * count)
-            for key in ("prefix_tokens", "prefix_frac", "mask_frac", "block_index", "is_masked"):
+            for key in ("prefix_tokens", "prefix_frac", "mask_frac", "block_index", "is_masked", "trajectory_step"):
                 arrays[key].extend(getattr(snapshot, key) for snapshot in snapshots)
             rows.append({
                 "problem_id": problem.id, "split": problem.split, "grader": problem.grader,
@@ -137,6 +166,7 @@ def collect_question(adapter, problem, *, samples, batch, seed, max_new_tokens, 
         "is_masked": np.asarray(arrays["is_masked"], dtype=bool),
         "problem_id": np.asarray(arrays["problem_id"]),
         "sample_index": np.asarray(arrays["sample_index"], dtype=np.int32),
+        "trajectory_step": np.asarray(arrays["trajectory_step"], dtype=np.int32),
     }
 
 
@@ -175,7 +205,8 @@ def main(argv=None):
     parser.add_argument("--samples", type=int, default=4)
     parser.add_argument("--batch", type=int, help="Samples per SDAR batch (default: all samples)")
     parser.add_argument("--max-new-tokens", type=int, default=2048)
-    parser.add_argument("--masked-snapshots", type=int, default=2)
+    parser.add_argument("--masked-snapshots", type=int, default=8)
+    parser.add_argument("--masked-source", choices=MASKED_SOURCES, default="trajectory")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--prepare-only", action="store_true", help="Build the pinned problem pool without loading SDAR")
@@ -192,7 +223,8 @@ def main(argv=None):
         parser.error("AIME_MODEL_REVISION must be a full commit SHA")
 
     rollout = {"samples": args.samples, "batch": batch, "seed": args.seed,
-               "max_new_tokens": args.max_new_tokens, "masked_snapshots": args.masked_snapshots}
+               "max_new_tokens": args.max_new_tokens, "masked_snapshots": args.masked_snapshots,
+               "masked_source": args.masked_source}
     problems = prepare_run(args.output_dir, {**rollout, "decode": asdict(SETTINGS), "model_revision": revision})
     print(f"Problems {len(problems)} | splits {dict(Counter(row.split for row in problems))}", flush=True)
     if not problems:

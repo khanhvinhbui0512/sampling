@@ -16,6 +16,38 @@ class Snapshot:
     mask_frac: float
     block_index: int
     is_masked: bool
+    trajectory_step: int = -1
+
+
+@dataclass(frozen=True)
+class DenoisingTrace:
+    block_starts: list[int]
+    blocks: torch.Tensor  # [denoising step, batch row, block position]
+
+
+def snapshot_indices(num_states, count):
+    """Use the MDM-VGB Dyck spacing rule, keeping each index at most once."""
+    if num_states == 0 or count == 0:
+        return []
+    last = num_states - 1
+    if count == 1:
+        return [last]
+    return list(dict.fromkeys(round(i * last / (count - 1)) for i in range(count)))
+
+
+def select_trajectory_states(trace, row, *, prompt_length, answer_end, mask_id, count):
+    if trace is None or not count or answer_end == prompt_length:
+        return []
+    blocks = trace.blocks[:, row:row + 1]
+    device = blocks.device
+    starts = torch.tensor(trace.block_starts, device=device)[:, None]
+    positions = starts + torch.arange(blocks.shape[-1], device=device)
+    # SDAR marks a row inactive after its EOS block commits. All later blocks
+    # are outside its trimmed answer span, even if other rows keep denoising.
+    answer = (positions >= prompt_length) & (positions < answer_end)
+    eligible = ((blocks[:, 0] == mask_id) & answer).any(dim=1).nonzero(as_tuple=True)[0].tolist()
+    steps = [eligible[index] for index in snapshot_indices(len(eligible), count)]
+    return [(trace.block_starts[step], blocks[step], step) for step in steps]
 
 
 def block_causal_mask(positions, block_size):
@@ -68,11 +100,12 @@ def live_features(backbone, block_tokens, prefix_kv, generated_mask, *, prefix_s
 
 @torch.inference_mode()
 def rollout_snapshots(backbone, tokens, *, prompt_length, answer_length, block_size, mask_id,
-                      masked_snapshots, cache_factory, rng: random.Random):
-    """Extract clean boundaries and synthetic within-block masks for a single rollout.
+                      masked_snapshots, cache_factory, rng: random.Random | None = None, trajectory_states=None):
+    """Extract clean boundaries and score selected denoising inputs for a single rollout.
 
     `tokens` includes the entire last committed block. EOS and post-cutoff positions
     contribute block context. The cumulative answer mean is over the trimmed answer.
+    Pass `trajectory_states=None` to use synthetic masks with the supplied RNG.
     """
     sequence_length = tokens.shape[1]
     if (tokens.shape[0] != 1 or sequence_length % block_size
@@ -83,14 +116,25 @@ def rollout_snapshots(backbone, tokens, *, prompt_length, answer_length, block_s
     positions = torch.arange(sequence_length, device=tokens.device).unsqueeze(0)
     answer_end = prompt_length + answer_length
     answer_mask = (positions >= prompt_length) & (positions < answer_end)
-    use_cache = masked_snapshots > 0
+    first_block = prompt_length // block_size
+    num_blocks = sequence_length // block_size
+    draws = trajectory_states
+    if draws is None:
+        draws = []
+        for _ in range(masked_snapshots):
+            start = rng.randrange(first_block, num_blocks) * block_size
+            eligible = range(max(0, prompt_length - start), block_size)
+            masked = rng.sample(eligible, rng.randint(1, len(eligible)))
+            block = tokens[:, start:start + block_size].clone()
+            block[:, masked] = mask_id
+            draws.append((start, block, -1))
+
+    use_cache = masked_snapshots > 0 or bool(draws)
     output = backbone(tokens, attention_mask=block_causal_mask(positions, block_size),
                       position_ids=positions, past_key_values=cache_factory() if use_cache else None,
                       use_cache=use_cache, store_kv=use_cache)
     hidden = output.last_hidden_state
     prefix_sums = hidden.masked_fill(~answer_mask[..., None], 0).cumsum(dim=1, dtype=torch.float32)
-    first_block = prompt_length // block_size
-    num_blocks = sequence_length // block_size
     snapshots = []
     for block_index in range(first_block, num_blocks):
         last = (block_index + 1) * block_size - 1
@@ -99,28 +143,22 @@ def rollout_snapshots(backbone, tokens, *, prompt_length, answer_length, block_s
         prefix_frac = count / answer_length if answer_length else 1.0
         snapshots.append(Snapshot(features, count, prefix_frac, 0.0, block_index, False))
 
-    # Sample with replacement. Crop the full-pass cache in descending order so
-    # each masked state uses exactly one block forward and never sees a future key.
-    draws = []
-    for _ in range(masked_snapshots):
-        block_index = rng.randrange(first_block, num_blocks)
-        start = block_index * block_size
-        eligible = range(max(0, prompt_length - start), block_size)
-        draws.append((block_index, rng.sample(eligible, rng.randint(1, len(eligible)))))
-    for block_index, masked in sorted(draws, key=lambda draw: draw[0], reverse=True):
-        start = block_index * block_size
+    # Crop in descending order so each state uses one block forward with only its prefix keys.
+    for start, block, step in sorted(draws, key=lambda draw: draw[0], reverse=True):
         end = start + block_size
         cache = output.past_key_values
         cache.crop(start)
-        block = tokens[:, start:end].clone()
-        block[:, masked] = mask_id
+        masked = block == mask_id
+        answer_start = max(0, prompt_length - start)
+        answer_stop = min(block_size, answer_end - start)
+        masked_answer = int(masked[:, answer_start:answer_stop].sum())
+        mask_frac = int(masked.sum()) / block_size
         prefix_sum = prefix_sums[:, start - 1] if start else None
         prefix_count = max(0, min(start, answer_end) - prompt_length)
         active_answer = answer_mask[:, start:end]
-        features = live_features(backbone, block, cache, active_answer, prefix_sum=prefix_sum,
+        features = live_features(backbone, block.to(tokens), cache, active_answer, prefix_sum=prefix_sum,
                                  prefix_count=prefix_count, mask_id=mask_id)[0]
-        masked_answer = sum(prompt_length <= start + offset < answer_end for offset in masked)
         visible = min(end, answer_end) - prompt_length - masked_answer
         prefix_frac = visible / answer_length if answer_length else 0.0
-        snapshots.append(Snapshot(features, visible, prefix_frac, len(masked) / block_size, block_index, True))
+        snapshots.append(Snapshot(features, visible, prefix_frac, mask_frac, start // block_size, True, step))
     return snapshots

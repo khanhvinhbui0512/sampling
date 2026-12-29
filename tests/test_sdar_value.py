@@ -1,6 +1,6 @@
 """CPU tests against a tiny decoder with SDAR-style block attention and cache writes."""
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 from types import SimpleNamespace
 import random
 
@@ -9,13 +9,16 @@ import pytest
 import torch
 from torch import nn
 
-from src.text_generation.aime_screen import MODELS, SDARAdapter, read_rows
-from src.text_generation.sdar_value.collect import question_path, run_shard
-from src.text_generation.sdar_value.data import Problem, boxed_answer, deduplicate, problem_split
+from src.text_generation.aime_screen import MODELS, SDARAdapter, read_rows, write_json
+from src.text_generation.sdar_value.collect import (
+    LEGACY_PROTOCOL, PROTOCOL, generate_committed, pool_digest, question_path, run_shard, save_question,
+)
+from src.text_generation.sdar_value.data import Problem, boxed_answer, deduplicate, problem_split, source_revisions
 from src.text_generation.sdar_value.features import (
     block_causal_mask, block_features, generated_stats, live_features, rollout_snapshots,
+    select_trajectory_states, snapshot_indices,
 )
-from src.text_generation.sdar_value.train import ValueHead, auroc, best_of_n, ece, fit_head, metrics
+from src.text_generation.sdar_value.train import ValueHead, auroc, best_of_n, ece, fit_head, metrics, read_collection
 
 
 class ToyCache:
@@ -121,12 +124,73 @@ def test_block_mask_equivalence_and_live_features():
                                                        prefix_sum=prefix_sum, prefix_count=count, mask_id=9))
 
 
-def test_rollout_label_propagation_and_resume(tmp_path):
+@pytest.mark.parametrize(("num_states", "count", "expected"), [
+    (9, 4, [0, 3, 5, 8]),
+    (6, 3, [0, 2, 5]),  # MDM-VGB's Python round uses half-to-even.
+    (3, 8, [0, 1, 2]),  # MDM-VGB emits repeats here, which we deduplicate.
+    (6, 1, [5]),
+    (1, 8, [0]),
+    (0, 8, []),
+    (6, 0, []),
+])
+def test_mdm_vgb_snapshot_indices(num_states, count, expected):
+    assert snapshot_indices(num_states, count) == expected
+
+
+def test_capture_uses_sdar_block_offsets_and_preserves_generation():
+    class RecordingAdapter(ToyAdapter):
+        def _generate_tokens(self, input_ids, max_new_tokens, transform_logits, generator):
+            outputs = super()._generate_tokens(input_ids, max_new_tokens, transform_logits, generator)
+            self.generator_state = generator.get_state()
+            return outputs
+
+    tokenizer = SimpleNamespace(decode=lambda ids, **_: str(ids))
+    settings = replace(MODELS["sdar8b"], block_length=2, steps=2, threshold=1.0)
+    adapter = RecordingAdapter(ToyLM(), tokenizer, settings, 9, [8], cache_factory=ToyCache)
+    options = {"seed": 30, "max_new_tokens": 4, "batch_size": 2}
+    expected = adapter.generate("Question", **options)
+    generator_state = adapter.generator_state
+    draws, committed, trace = generate_committed(adapter, "Question", **options)
+
+    assert draws == expected
+    torch.testing.assert_close(adapter.generator_state, generator_state)
+    assert trace.block_starts == [2, 4, 4, 6, 6]
+    assert trace.blocks.dtype == torch.int32 and trace.blocks.device.type == "cpu"
+    assert trace.blocks[0].tolist() == [[1, 9], [1, 9]]  # Prompt tail plus masked answer position.
+    assert trace.blocks[1, 0].tolist() == [9, 9]
+    assert (trace.blocks[2, 0] == 9).sum().item() == 1
+    assert trace.blocks[3:, 0].tolist() == [[8, 8], [8, 8]]  # Row 0 is already inactive.
+    assert committed.tolist() == [[1, 1, 1, 2, 4, 8, 8, 8], [1, 1, 1, 5, 6, 7, 8, 3]]
+
+    row0_states = select_trajectory_states(trace, 0, prompt_length=3, answer_end=5, mask_id=9, count=8)
+    expected_steps = [0, 1] + ([2] if trace.blocks[2, 0, 0] == 9 else [])
+    assert [step for _, _, step in row0_states] == expected_steps
+    states = select_trajectory_states(trace, 1, prompt_length=3, answer_end=6, mask_id=9, count=8)
+    model = adapter.model.get_decoder()
+    snapshots = rollout_snapshots(model, committed[1:2], prompt_length=3, answer_length=3,
+                                  block_size=2, mask_id=9, masked_snapshots=8,
+                                  cache_factory=ToyCache, trajectory_states=states)
+    masked = [snap for snap in snapshots if snap.is_masked]
+    assert [snap.trajectory_step for snap in masked] == [1, 2, 0]
+    assert [snap.prefix_tokens for snap in masked] == [1, 2, 0]
+    assert [snap.mask_frac for snap in masked] == [1.0, 0.5, 0.5]
+    for start, block, step in states:
+        snapshot = next(snap for snap in masked if snap.trajectory_step == step)
+        ids = torch.cat((committed[1:2, :start], block), dim=1)
+        hidden = _full_hidden(model, ids, 2)[0]
+        visible = (torch.arange(ids.shape[1]) >= 3) & (ids[0] != 9)
+        mean = hidden[visible].sum(dim=0) / max(1, visible.sum().item())
+        torch.testing.assert_close(snapshot.features, torch.cat((mean, hidden[-2:].mean(dim=0))))
+
+
+@pytest.mark.parametrize("masked_source", ["trajectory", "random"])
+def test_rollout_label_propagation_and_resume(tmp_path, masked_source):
     tokenizer = SimpleNamespace(decode=lambda ids, **_: r"\boxed{42}" if tuple(ids) == (2, 4) else r"\boxed{24}")
     adapter = ToyAdapter(ToyLM(), tokenizer, replace(MODELS["sdar8b"], block_length=2, steps=2),
                          9, [8], cache_factory=ToyCache)
     problem = Problem("aime-example", "Question", "042", "aime_pool", 2000)
-    settings = {"samples": 2, "batch": 2, "seed": 30, "max_new_tokens": 4, "masked_snapshots": 2}
+    settings = {"samples": 2, "batch": 2, "seed": 30, "max_new_tokens": 4, "masked_snapshots": 2,
+                "masked_source": masked_source}
     run_shard(tmp_path, [problem], 0, 1, lambda: adapter, **settings)
     path = question_path(tmp_path, 0)
     rows = read_rows(path.with_suffix(".jsonl"))
@@ -138,8 +202,11 @@ def test_rollout_label_propagation_and_resume(tmp_path):
         for sample, label, terminal_block in [(0, 1, 2), (1, 0, 3)]:
             belongs = data["sample_index"] == sample
             clean = belongs & ~data["is_masked"]
+            masked = belongs & data["is_masked"]
             assert np.all(data["labels"][belongs] == label)
-            assert (belongs & data["is_masked"]).sum() == 2
+            assert masked.sum() == 2
+            assert data["trajectory_step"][masked].tolist() == ([1, 0] if masked_source == "trajectory" else [-1, -1])
+            assert np.all(data["trajectory_step"][clean] == -1)
             assert data["block_index"][clean].max() == terminal_block
             assert data["prefix_frac"][clean][-1] == 1.0
 
@@ -147,6 +214,39 @@ def test_rollout_label_propagation_and_resume(tmp_path):
         pytest.fail("Resume attempted to load a model for a completed question")
 
     run_shard(tmp_path, [problem], 0, 1, unexpected_model_load, **settings)
+
+
+@pytest.mark.parametrize("protocol", [LEGACY_PROTOCOL, PROTOCOL])
+def test_read_collection_validates_snapshot_protocol(tmp_path, protocol):
+    ids = [f"problem-{i}" for i in range(100)]
+    problems = [Problem(next(i for i in ids if problem_split(i) == split), "Question", "042", "aime_pool")
+                for split in ("train", "val", "test")]
+    manifest = {"protocol": protocol, "samples": 1, "problem_pool_sha256": pool_digest(problems)}
+    if protocol == PROTOCOL:
+        manifest["masked_source"] = "trajectory"
+    write_json(tmp_path / "run.json", manifest)
+    write_json(tmp_path / "problems.json", {"protocol": protocol, "revisions": source_revisions(),
+                                            "problems": [asdict(problem) for problem in problems]})
+    question_path(tmp_path, 0).parent.mkdir()
+    for index, problem in enumerate(problems):
+        path = question_path(tmp_path, index)
+        rows = [{"problem_id": problem.id, "sample_index": 0, "split": problem.split, "label": 1}]
+        arrays = {"features": np.zeros((2, 4)), "labels": np.ones(2), "prefix_tokens": np.array([2, 1]),
+                  "problem_id": np.array([problem.id] * 2), "sample_index": np.zeros(2, dtype=int),
+                  "is_masked": np.array([False, True]), "prefix_frac": np.array([1.0, 0.5]),
+                  "block_index": np.zeros(2, dtype=int)}
+        if protocol == PROTOCOL:
+            arrays["trajectory_step"] = np.array([-1, 0])
+        save_question(path, rows, arrays)
+    assert read_collection(tmp_path)[2] == manifest
+
+    if protocol == PROTOCOL:
+        arrays.pop("trajectory_step")
+    else:
+        arrays["trajectory_step"] = np.array([-1, 0])
+    save_question(path, rows, arrays)
+    with pytest.raises(ValueError, match="Snapshot schema"):
+        read_collection(tmp_path)
 
 
 def test_dedupe_and_deterministic_split():
@@ -183,13 +283,64 @@ def test_value_head_trains_and_reloads(tmp_path):
     report = fit_head(head, features[:64], labels[:64], features[64:96], labels[64:96],
                       epochs=12, patience=4, batch_size=16, learning_rate=0.005)
     scores = head.score(features[96:]).numpy()
-    assert report["pos_weight"] == 3
+    assert report["loss"] == "mse"
+    assert "pos_weight" not in report and "log_pos_weight" not in head.state_dict()
+    torch.testing.assert_close(torch.from_numpy(scores), head(torch.from_numpy(features[96:]).float()).sigmoid())
     assert auroc(labels[96:], scores) == 1.0
     path = tmp_path / "head.pt"
     head.save(path)
     reloaded = ValueHead.load(path)
     assert not reloaded.training
     torch.testing.assert_close(reloaded.score(features[96:]), torch.from_numpy(scores))
+
+
+def test_legacy_checkpoint_folds_score_offset_into_bias(tmp_path):
+    head = ValueHead(input_size=2, hidden_size=4).eval()
+    features = torch.tensor([[1.0, 2.0], [2.0, 1.0]])
+    offset = torch.tensor(1.1)
+    path = tmp_path / "legacy.pt"
+    torch.save({"input_size": 2, "hidden_size": 4,
+                "state_dict": {**head.state_dict(), "log_pos_weight": offset}}, path)
+    reloaded = ValueHead.load(path)
+    torch.testing.assert_close(reloaded.score(features), (head(features) - offset).sigmoid())
+    assert "log_pos_weight" not in reloaded.state_dict()
+
+
+@pytest.mark.parametrize(("loss", "gradient"), [("mse", 0.125), ("bce", 0.25)])
+def test_fit_head_uses_unweighted_loss_and_selects_lowest_validation_loss(monkeypatch, loss, gradient):
+    class ScriptedHead(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.train_logit = nn.Parameter(torch.zeros(()))
+            self.register_buffer("val_logits", torch.zeros(2))
+
+        def forward(self, features):
+            return self.train_logit.expand(len(features)) if self.training else self.val_logits
+
+    head = ScriptedHead()
+    probabilities = torch.tensor([[0.80, 0.85], [0.54, 0.48], [0.90, 0.99]])
+    schedule = iter(probabilities)
+
+    def step():
+        assert head.train_logit.grad.item() == pytest.approx(gradient)
+        head.val_logits.copy_(next(schedule).logit())
+        head.train_logit.grad = None
+
+    monkeypatch.setattr(torch.optim, "AdamW", lambda *args, **kwargs: SimpleNamespace(
+        step=step, zero_grad=lambda **_: None,
+    ))
+    labels = torch.tensor([0.0, 1.0])
+    report = fit_head(head, np.zeros((4, 1)), [0, 0, 0, 1], np.zeros((2, 1)), labels.numpy(),
+                      loss=loss, epochs=5, batch_size=4, patience=1)
+    expected = metrics(labels.numpy(), probabilities[1].numpy())
+    losses = {"mse": expected["brier"], "bce": nn.functional.binary_cross_entropy(probabilities[1], labels).item()}
+    assert report["best_epoch"] == 2 and report["epochs_run"] == 3
+    assert report["recipe"] == "mdm-vgb" and report["selection_rule"] == "min_val_loss"
+    assert report["val_loss"] == pytest.approx(losses[loss])
+    assert report["val_auroc"] == expected["auroc"] == 0
+    assert report["val_brier"] == pytest.approx(expected["brier"])
+    assert report["val_ece"] == pytest.approx(expected["ece"])
+    torch.testing.assert_close(head.val_logits.sigmoid(), probabilities[1])
 
 
 def test_metrics_and_end_state_reranking():

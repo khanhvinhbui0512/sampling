@@ -42,7 +42,8 @@ args=(
     --question-start "$start" --question-end "$((start + shard_size))"
     --samples "${SDAR_VALUE_SAMPLES:-4}"
     --max-new-tokens "${SDAR_VALUE_MAX_NEW_TOKENS:-2048}"
-    --masked-snapshots "${SDAR_VALUE_MASKED_SNAPSHOTS:-2}"
+    --masked-snapshots "${SDAR_VALUE_MASKED_SNAPSHOTS:-8}"
+    --masked-source "${SDAR_VALUE_MASKED_SOURCE:-trajectory}"
     --seed "${SDAR_VALUE_SEED:-0}"
     --output-dir "${SDAR_VALUE_DATA_DIR:-$HOME/data/outputs/cecs/sdar_value/collection}"
 )

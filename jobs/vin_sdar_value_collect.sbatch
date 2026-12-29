@@ -22,5 +22,7 @@ start=$((SLURM_ARRAY_TASK_ID * shard_size))
 cd "${SAMPLING_REPO:-$HOME/sampling-aime-sv}"
 "$HOME/envs/aime/bin/python" -u -m src.text_generation.sdar_value.collect \
     --question-start "$start" --question-end "$((start + shard_size))" \
-    --samples 4 --max-new-tokens 2048 --masked-snapshots 2 --seed 0 \
-    --output-dir "${SDAR_VALUE_DATA_DIR:-/mnt/data/namn/sdar_value/collection}"
+    --samples 4 --max-new-tokens 2048 --seed 0 \
+    --masked-snapshots "${SDAR_VALUE_MASKED_SNAPSHOTS:-8}" \
+    --masked-source "${SDAR_VALUE_MASKED_SOURCE:-trajectory}" \
+    --output-dir "${SDAR_VALUE_DATA_DIR:-/mnt/data/namn/sdar_value/collection_v2}"

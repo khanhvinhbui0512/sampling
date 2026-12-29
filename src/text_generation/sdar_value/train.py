@@ -4,7 +4,6 @@ import argparse
 from collections import Counter, defaultdict
 import copy
 import json
-import math
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -16,7 +15,7 @@ from torch.utils.data import DataLoader, TensorDataset
 
 from ..aime_screen import read_rows, write_json
 from ..math_base_benchmark import numeric_answer
-from .collect import PROTOCOL, pool_digest, question_path
+from .collect import LEGACY_PROTOCOL, MASKED_SOURCES, PROTOCOL, pool_digest, question_path
 from .data import Problem, normalize_question, source_revisions
 
 
@@ -31,22 +30,26 @@ class ValueHead(nn.Module):
             nn.LayerNorm(input_size), nn.Linear(input_size, hidden_size), nn.GELU(),
             nn.Dropout(0.1), nn.Linear(hidden_size, 1),
         )
-        self.register_buffer("log_pos_weight", torch.zeros(()))
 
     def forward(self, features):
         return self.network(features).squeeze(-1)
 
     @torch.inference_mode()
     def score(self, features):
-        device = self.log_pos_weight.device
-        features = torch.as_tensor(features, device=device, dtype=self.network[0].weight.dtype)
-        return (self(features) - self.log_pos_weight).sigmoid()
+        weight = self.network[0].weight
+        features = torch.as_tensor(features, device=weight.device, dtype=weight.dtype)
+        return self(features).sigmoid()
 
     @classmethod
     def load(cls, path, *, device="cpu"):
         saved = torch.load(path, map_location="cpu", weights_only=True)
         head = cls(saved["input_size"], saved["hidden_size"])
-        head.load_state_dict(saved["state_dict"])
+        state = saved["state_dict"]
+        legacy_offset = state.pop("log_pos_weight", None)
+        if legacy_offset is not None:
+            # Fold the correction into the output bias when loading a v1 head.
+            state["network.4.bias"] = state["network.4.bias"] - legacy_offset
+        head.load_state_dict(state)
         return head.to(device).eval()
 
     def save(self, path):
@@ -93,37 +96,44 @@ def predict(head, features, batch_size):
 
 
 def fit_head(head, train_features, train_labels, val_features, val_labels, *, device="cpu",
-             epochs=40, patience=5, batch_size=256, learning_rate=1e-3, seed=0):
-    positives = int(np.sum(train_labels))
-    negatives = len(train_labels) - positives
-    if not positives or not negatives or len(np.unique(val_labels)) != 2:
-        raise ValueError("Training and validation each require both correct and incorrect snapshots")
-    weight = negatives / positives
+             epochs=40, patience=5, batch_size=256, learning_rate=1e-3, seed=0, loss="mse"):
+    if loss not in ("mse", "bce"):
+        raise ValueError(f"Unknown loss: {loss}")
+    if not len(train_labels) or not len(val_labels):
+        raise ValueError("Training and validation each require snapshots")
     head.to(device)
-    head.log_pos_weight.fill_(math.log(weight))
-    loss_weight = torch.tensor(weight, device=device, dtype=torch.float32)
     optimizer = torch.optim.AdamW(head.parameters(), lr=learning_rate)
     train = TensorDataset(torch.as_tensor(train_features), torch.as_tensor(train_labels))
     batches = DataLoader(train, batch_size=batch_size, shuffle=True, generator=torch.Generator().manual_seed(seed))
-    best_auc, best_epoch, best_state = -1.0, 0, None
+    val_batches = torch.as_tensor(val_features).split(batch_size)
+    val_targets = torch.as_tensor(val_labels, dtype=torch.float32)
+    best_val, best_epoch, best_state = None, 0, None
     for epoch in range(1, epochs + 1):
         head.train()
         for features, labels in batches:
             optimizer.zero_grad(set_to_none=True)
             logits = head(features.to(device, dtype=torch.float32))
-            loss = F.binary_cross_entropy_with_logits(logits, labels.to(device, dtype=torch.float32),
-                                                      pos_weight=loss_weight)
-            loss.backward()
+            targets = labels.to(device, dtype=torch.float32)
+            batch_loss = (F.mse_loss(logits.sigmoid(), targets) if loss == "mse"
+                          else F.binary_cross_entropy_with_logits(logits, targets))
+            batch_loss.backward()
             optimizer.step()
         head.eval()
-        val_auc = auroc(val_labels, predict(head, val_features, batch_size))
-        print(f"Epoch {epoch} | val AUROC {val_auc:.6f}", flush=True)
-        if val_auc > best_auc:
-            best_auc, best_epoch, best_state = val_auc, epoch, copy.deepcopy(head.state_dict())
+        with torch.inference_mode():
+            logits = torch.cat([head(batch.to(device, dtype=torch.float32)).cpu() for batch in val_batches])
+            val = metrics(val_labels, logits.sigmoid().numpy())
+            val["loss"] = (val["brier"] if loss == "mse"
+                           else F.binary_cross_entropy_with_logits(logits, val_targets).item())
+        auc = "n/a" if val["auroc"] is None else f"{val['auroc']:.6f}"
+        print(f"Epoch {epoch} | val {loss.upper()} {val['loss']:.6f} | val AUROC {auc}"
+              f" | val ECE {val['ece']:.6f} | val Brier {val['brier']:.6f}", flush=True)
+        if best_val is None or val["loss"] < best_val["loss"]:
+            best_val, best_epoch, best_state = val, epoch, copy.deepcopy(head.state_dict())
         if epoch - best_epoch >= patience:
             break
     head.load_state_dict(best_state)
-    return {"best_epoch": best_epoch, "val_auroc": best_auc, "pos_weight": weight,
+    return {"recipe": "mdm-vgb", "loss": loss, "selection_rule": "min_val_loss", "best_epoch": best_epoch,
+            **{f"val_{name}": value for name, value in best_val.items()},
             "epochs_run": epoch, "train_snapshots": len(train_labels), "val_snapshots": len(val_labels)}
 
 
@@ -203,9 +213,12 @@ def read_collection(root):
     manifest = json.loads((root / "run.json").read_text(encoding="utf-8"))
     pool = json.loads((root / "problems.json").read_text(encoding="utf-8"))
     problems = [Problem(**row) for row in pool["problems"]]
-    if (manifest["protocol"] != PROTOCOL or pool["protocol"] != PROTOCOL
+    protocol = manifest["protocol"]
+    if (protocol not in (LEGACY_PROTOCOL, PROTOCOL) or pool["protocol"] != protocol
             or pool["revisions"] != source_revisions() or pool_digest(problems) != manifest["problem_pool_sha256"]):
         raise ValueError("Problem pool and rollout configuration do not match the pinned collection")
+    if protocol == PROTOCOL and manifest.get("masked_source") not in MASKED_SOURCES:
+        raise ValueError("Unexpected masked snapshot source in the collection manifest")
     missing = [index for index in range(len(problems)) if not question_path(root, index).with_suffix(".npz").exists()]
     if missing:
         raise ValueError(f"Collection is missing {len(missing)} questions, starting with index {missing[0]}")
@@ -221,11 +234,20 @@ def read_collection(root):
         with np.load(path.with_suffix(".npz"), allow_pickle=False) as data:
             indices = data["sample_index"]
             labels = np.asarray([row["label"] for row in rows])
-            clean_samples = np.unique(indices[~data["is_masked"]])
+            masked = data["is_masked"]
+            clean_samples = np.unique(indices[~masked])
             if (not np.all(data["problem_id"] == problem.id) or not np.array_equal(clean_samples, np.arange(len(rows)))
                     or (indices < 0).any() or (indices >= len(rows)).any()
                     or not np.array_equal(data["labels"], labels[indices])):
                 raise ValueError(f"Snapshot labels or rollout indices do not match {path}")
+            if ("trajectory_step" in data) != (protocol == PROTOCOL):
+                raise ValueError(f"Snapshot schema does not match the collection protocol at {path}")
+            if protocol == PROTOCOL:
+                steps = data["trajectory_step"]
+                on_trajectory = masked & (manifest["masked_source"] == "trajectory")
+                if (steps.shape != indices.shape or not np.issubdtype(steps.dtype, np.signedinteger)
+                        or (steps[on_trajectory] < 0).any() or (steps[~on_trajectory] != -1).any()):
+                    raise ValueError(f"Unexpected denoising steps at {path}")
             names = ("features", "labels", "prefix_tokens")
             if problem.split == "test":
                 names += ("problem_id", "block_index", "sample_index", "is_masked", "prefix_frac")
@@ -253,6 +275,7 @@ def main(argv=None):
     parser.add_argument("--patience", type=int, default=5)
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
+    parser.add_argument("--loss", choices=("mse", "bce"), default="mse")
     args = parser.parse_args(argv)
     if min(args.epochs, args.patience, args.batch_size, args.learning_rate) <= 0:
         parser.error("epochs, patience, batch size, and learning rate must be positive")
@@ -263,7 +286,7 @@ def main(argv=None):
     head = ValueHead(train["features"].shape[1])
     training = fit_head(head, train["features"], train["labels"], val["features"], val["labels"],
                         device=args.device, epochs=args.epochs, patience=args.patience,
-                        batch_size=args.batch_size, learning_rate=args.learning_rate, seed=args.seed)
+                        batch_size=args.batch_size, learning_rate=args.learning_rate, seed=args.seed, loss=args.loss)
     scores = {"value": predict(head, test["features"], args.batch_size),
               "prefix_length": length_scores(train["prefix_tokens"], train["labels"], test["prefix_tokens"])}
     confidence = test.get("mean_token_confidence")
