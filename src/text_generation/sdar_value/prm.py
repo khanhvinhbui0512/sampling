@@ -67,7 +67,7 @@ class PRMScorer:
             kept -= 1
             ids = self.encode(question, steps[:kept])
         input_ids = torch.tensor([ids[-MAX_CONTEXT:]], device=self.device)
-        logits = self.model(input_ids=input_ids)[0]
+        logits = self.model(input_ids=input_ids, use_cache=False)[0]
         probs = torch.softmax(logits.float(), dim=-1)[0]
         mask = input_ids[0] == self.separator_id
         step_scores = probs[mask][:, 1].cpu().tolist()
