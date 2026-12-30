@@ -98,23 +98,36 @@ Both verifiers are scored on the same held-out SDAR rollouts: 316 test problems 
 
 **Reading.** The value head is well calibrated and already informative early in decoding. However, much of its AUROC comes from telling easy problems from hard ones. Inside a single problem, it ranks rollouts worse than majority vote. The PRM ranks rollouts within a problem better (+3.1 points over majority vote). For VGB, which compares states of the same problem, the PRM is the primary verifier, and the value head is a comparison arm. A constant-value VGB is a control.
 
-## 3. Next steps
+## 3. Partial-state verifier gate (completed)
 
-1. Pilot: score partly decoded SDAR states with the PRM (committed prefix only) and the value head, and measure within-problem ranking.
-2. Pre-register the sampler grid (Base, TLC, ReMDM, VGB, VGB-Momentum, VGB with constant value) on SDAR at 1024 tokens with AIME24/25, and audit it before the full runs.
-3. Report standard metrics only: avg@n, pass@k (unbiased), maj@k, parse / truncation rate, NFE, wall time.
+Both verifiers were evaluated at approximately half visibility using 316 held-out problems and four rollouts per problem. The gate requires at least 0.55 within-problem AUROC and complete score coverage. CECS job `7029` passed all 57 CPU tests. The gate ran on one Modal H100 from commit `10c5d57`. [Modal run](https://modal.com/apps/thomasdavid0917/main/ap-SBkYLFezqjTWRDrfxiRT9t)
+
+| Score at half visibility | Rollouts scored | Correct/incorrect pairs | Within-problem AUROC (95% CI) | Gate |
+|---|---:|---:|---:|---|
+| Qwen PRM product, text prefix | 1,264 / 1,264 | 280 | **0.620** (0.541–0.694) | Passed |
+| Custom value head, recorded masked state | 1,163 / 1,264 | 254 | **0.555** (0.470–0.641) | Inconclusive |
+
+Qwen passes for prefix ranking. Check its ability to distinguish live proposals in the pilot. The custom head remains exploratory because 101 rollouts lacked a recorded masked state within ten percentage points of half visibility.
+
+## 4. Next steps
+
+The first VGB+PRM validation question completed at search budget 128. Its four draws averaged 173 SDAR forwards, 142.5 PRM calls, and 7.36 seconds per draw on an H100, with all ledgers reconciled. The 20-question validation pilot is in progress on Modal. [Smoke-test run](https://modal.com/apps/thomasdavid0917/main/ap-cRlDt3zJO2ONbYeIr7kZzb)
+
+1. Run the 20-question validation pilot, check real-model parity and compute ledgers, and select the reranking budget from measured validation costs.
+2. Complete the audit and evaluate AIME24/25 at 1,024 tokens with 16 draws per arm.
+3. Report avg@n, unbiased pass@k, maj@k, parse and truncation rates, NFE, verifier calls, wall time, and paired intervals.
 
 ## Infrastructure
 
 - **CECS:**
   - Hardware and limits: 4 × RTX 5090, at most 2 GPUs per user.
   - Environment: `~/data/envs/mdmvgb`.
-  - Status: all GPUs were busy with other users' 24-hour jobs on 2026-12-28.
+  - Status at the 2026-12-30 preflight: all four GPUs were allocated. The user queue was empty before submitting CPU tests.
 - **VinUni:**
   - Hardware: H100, partition `main`.
   - Environment: `~/envs/aime`.
   - Storage: the model cache and outputs live in `/mnt/data/namn` (linked from `~/hf_aime` and `~/outputs`).
-  - GPU budget: at most 0.4 × November usage (82.9 GPU-h per month), enforced by `~/vin_gpu_budget.sh`. Used so far in December: about 6 GPU-h.
+  - GPU budget: at most 0.4 × November usage (82.9 GPU-h per month), enforced by `~/vin_gpu_budget.sh`. The preflight reported 6.42 GPU-hours used and zero reserved. All eight GPUs on the active worker were allocated.
 - **Modal:**
   - App: `modal/aime_app.py` (volume `nam-aime` in each workspace; use `--spawn` for detached runs).
   - Spend guard: `modal/budget.py` refuses a launch whose worst case would leave less than $2.
