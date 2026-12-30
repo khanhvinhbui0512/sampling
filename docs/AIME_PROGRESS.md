@@ -109,13 +109,11 @@ Both verifiers were evaluated at approximately half visibility using 316 held-ou
 
 Qwen passes for prefix ranking. Check its ability to distinguish live proposals in the pilot. The custom head remains exploratory because 101 rollouts lacked a recorded masked state within ten percentage points of half visibility.
 
-## 4. Next steps
+## 4. Validation pilot and AIME queue
 
-The first VGB+PRM validation question completed at search budget 128. Its four draws averaged 173 SDAR forwards, 142.5 PRM calls, and 7.36 seconds per draw on an H100, with all ledgers reconciled. The 20-question validation pilot is in progress on Modal. [Smoke-test run](https://modal.com/apps/thomasdavid0917/main/ap-cRlDt3zJO2ONbYeIr7kZzb)
+The 20-question, four-draw validation pilot finished. CECS job `7030` validated all 1,120 measured rollouts and confirmed token parity for the 80 shared Base and reranking draws. At search budget 128, Qwen-guided VGB averaged **67.50%** accuracy and **315.56** forward-equivalents, while Base averaged **73.75%** and **116.95**. The pilot fixed TLC at 24 and 39 steps and PRM reranking at k = 2 and k = 3 for search budgets 64 and 128, respectively. The Qwen-guided cost relative to Base and the constant-value control is measured again on AIME; matched-compute claims depend on the realized ratios.
 
-1. Run the 20-question validation pilot, check real-model parity and compute ledgers, and select the reranking budget from measured validation costs.
-2. Complete the audit and evaluate AIME24/25 at 1,024 tokens with 16 draws per arm.
-3. Report avg@n, unbiased pass@k, maj@k, parse and truncation rates, NFE, verifier calls, wall time, and paired intervals.
+The AIME24/25 grid is staged at 1,024 tokens with 16 draws per arm. VinUni accepted the first 16 arrays, `72189`–`72204`. The other 12 arrays are staged behind the site's 100-task submission limit. This batch uses code `10c5d57`, the frozen pilot cost matches, and the complete held-out verifier report. After both submission streams succeed, run the paired analysis and report avg@n, unbiased pass@k, maj@k, parse and truncation rates, NFE, verifier calls, wall time, and paired intervals.
 
 ## Infrastructure
 
