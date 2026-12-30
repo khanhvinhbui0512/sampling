@@ -274,7 +274,7 @@ def main(argv=None):
     parser.add_argument("--epochs", type=int, default=40)
     parser.add_argument("--patience", type=int, default=5)
     parser.add_argument("--batch-size", type=int, default=256)
-    parser.add_argument("--learning-rate", type=float, default=1e-3)
+    parser.add_argument("--learning-rate", type=float, default=1e-4)  # MDM-VGB lr; 1e-3 saturates sigmoid+MSE
     parser.add_argument("--loss", choices=("mse", "bce"), default="mse")
     args = parser.parse_args(argv)
     if min(args.epochs, args.patience, args.batch_size, args.learning_rate) <= 0:

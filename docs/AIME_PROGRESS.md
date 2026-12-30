@@ -1,6 +1,6 @@
 # AIME inference-time sampler study: progress
 
-Last updated: 2026-12-28.
+Last updated: 2026-12-30.
 
 **Goal.** Pick a masked diffusion model (MDM) whose AIME accuracy is low but not zero. Build a verifier for it, then compare inference-time samplers (VGB, VGB-Momentum, ReMDM, TLC) on AIME 2024 and 2025. AIME 2024/25 is never used for training or validation.
 
@@ -41,41 +41,68 @@ Last updated: 2026-12-28.
 - **Result:** going from 2048 to 4096 tokens changes nothing. Samples that are cut off at 2048 are still cut off at 4096 (12–45% per shard), which looks like looping rather than running out of room.
 - **Decision:** the sampler study uses 1024 tokens, the paper setting.
 
-## 2. Verifiers (in progress)
+## 2. Verifiers (trained and evaluated)
 
-There are two tracks, and both will be compared as guidance for the samplers.
+Both verifiers are scored on the same held-out SDAR rollouts: 316 test problems (AIME 1983–2023 and MATH Level 5, no AIME 2024/25), 4 rollouts each at 2,048 tokens. SDAR's mean accuracy on these rollouts is 18.2% (validation 22.9%). The aggregation for each verifier was chosen on the validation split; the test split is reported once.
 
-### A. Public PRM: `Qwen/Qwen2.5-Math-PRM-7B`
+### A. Public PRM: `Qwen/Qwen2.5-Math-PRM-7B` (revision `0610740…`)
 
-- **What it is:** a process reward model that scores each solution step. Steps are separated by `<extra_0>`, the context limit is 4096 tokens, and it reads text re-tokenized from the SDAR output.
-- **Status:** CECS space has been freed (19.5 GB) and the download job is running.
-- **Next:** check AUROC / ECE / Brier against final correctness on non-AIME problems before using it.
+- **Input:** the decoded answer, split into steps at blank lines and joined with `<extra_0>`, as on the model card. Each step gets P(correct). Code: `src/text_generation/sdar_value/prm.py`.
+- **Sanity check:** a correct toy solution scores ≥ 0.999 on every step. In a wrong one, the wrong step scores 0.026.
+- **Finished answers:**
 
-### B. Our own: SDAR value head
+| Aggregate | Val AUROC | Val ECE | Test AUROC | Test ECE |
+|---|---|---|---|---|
+| min step | 0.837 | 0.064 | 0.829 | 0.062 |
+| last step | **0.888** | 0.370 | **0.869** | 0.411 |
+| mean | 0.864 | 0.547 | 0.855 | 0.589 |
+| product | 0.869 | **0.085** | 0.858 | **0.064** |
 
-- **Code:** `src/text_generation/sdar_value/` (`data`, `collect`, `features`, `train`).
-- **Training data:**
-  - Problems: AIME 1983–2023 (`di-zhang-fdu/AIME_1983_2024`, Year ≤ 2023) and MATH Level 5 train (`EleutherAI/hendrycks_math`).
-  - Overlap: problems matching AIME24/25 are removed.
-  - Split: 80/10/10 by id hash, giving 2,368 train / 310 val / 316 test (2,994 problems).
-- **Features:**
-  - Source: frozen SDAR hidden states, from one block-causal forward over each finished rollout.
-  - Clean block boundaries: the running mean over answer tokens concatenated with the block's last position (8,192 dims).
-  - Masked mid-block snapshots: these let VGB score states that are still being decoded.
-- **Labels:** the final correctness of the rollout, as in MDM-VGB.
-- **Model:** LayerNorm + 2-layer MLP trained with BCE. It reports AUROC, ECE, Brier and best-of-N.
-- **Status:**
-  - CPU tests pass (15).
-  - The first GPU check flagged a mismatch, but it was confined to padding positions after the answer. On decoded positions the full forward and the block-by-block decode agree at cosine ≥ 0.996, so the check now compares decoded positions only.
-  - The corrected GPU check is queued: CECS 6909 and VinUni 71783.
-- **Next:** pass the GPU check → collect 2,994 problems × 4 samples at 2,048 tokens → train → report AUROC / ECE / BoN on the held-out split.
+- **Which aggregate:** use the last step to rank answers, and the product as a calibrated probability.
+- **Limit:** these scores are for finished answers only. Partly decoded states are tested in the sampler pilot.
+
+### B. Our own: SDAR value head (MDM-VGB recipe)
+
+- **Code:** `src/text_generation/sdar_value/` (`data`, `collect`, `features`, `train`). Protocol `sdar-8b-value-v2`.
+- **Data:**
+  - 2,994 problems (2,368 train / 310 val / 316 test, split by id hash).
+  - 4 rollouts each.
+  - Snapshots: every clean block boundary, plus 8 of SDAR's own intermediate denoising states, evenly spaced with MDM-VGB's `_snapshot_indices` rule.
+  - Labels: final correctness of the rollout.
+  - Recording the states leaves generation unchanged: it was checked token for token (16/16 rollouts).
+- **Model:** LayerNorm + 2-layer MLP on frozen SDAR hidden states (8,192 dims). Sigmoid output, MSE loss, no class reweighting, AdamW at lr 1e-4, checkpoint chosen by lowest validation MSE. This is the MDM-VGB recipe (`MDM-VGB/src/tasks/*/train_verifier.py`).
+- **Learning rate:** at lr 1e-3, sigmoid + MSE saturated from the first epoch and predicted 0 everywhere. At the paper's lr 1e-4 it trains normally. The best epoch was 2, with validation MSE 0.106 and AUROC 0.841. 1e-4 is now the default.
+- **Test snapshots (28,998 states):**
+
+| State | Visible answer | AUROC | ECE |
+|---|---|---|---|
+| clean boundary | 0–25% | 0.806 | 0.066 |
+| clean boundary | 75–100% | 0.880 | 0.040 |
+| mid-denoising (VGB-like) | 0–25% | 0.835 | 0.028 |
+| mid-denoising | 75–100% | 0.870 | 0.056 |
+| all | | **0.858** | **0.044** |
+
+  The visible-length baseline reaches AUROC 0.672, so the head carries far more signal than answer length.
+- **BCE ablation (lr 1e-4):** best validation AUROC 0.842, test best-of-4 20.3%. This is about the same as MSE.
+
+### Best-of-4 on the test split (pick 1 of 4 rollouts per problem)
+
+| Method | Accuracy |
+|---|---|
+| mean of one rollout | 18.2% |
+| value head (MSE) | 21.2% |
+| majority vote | 24.7% |
+| PRM, last step | **27.8%** |
+| PRM, last-step weighted vote | 28.8% |
+| oracle (any of 4 correct) | 32.9% |
+
+**Reading.** The value head is well calibrated and already informative early in decoding. However, much of its AUROC comes from telling easy problems from hard ones. Inside a single problem, it ranks rollouts worse than majority vote. The PRM ranks rollouts within a problem better (+3.1 points over majority vote). For VGB, which compares states of the same problem, the PRM is the primary verifier, and the value head is a comparison arm. A constant-value VGB is a control.
 
 ## 3. Next steps
 
-1. Pass the verifier GPU check, commit and push the value-head code, then collect data and train.
-2. Download and validate the public PRM.
-3. Pre-register the sampler grid (VGB, VGB-Momentum, ReMDM, TLC) on SDAR, AIME24/25, 1024 tokens, and audit it before the full runs.
-4. Report standard metrics only: avg@n, pass@k (unbiased), maj@k, parse / truncation rate, NFE, wall time.
+1. Pilot: score partly decoded SDAR states with the PRM (committed prefix only) and the value head, and measure within-problem ranking.
+2. Pre-register the sampler grid (Base, TLC, ReMDM, VGB, VGB-Momentum, VGB with constant value) on SDAR at 1024 tokens with AIME24/25, and audit it before the full runs.
+3. Report standard metrics only: avg@n, pass@k (unbiased), maj@k, parse / truncation rate, NFE, wall time.
 
 ## Infrastructure
 
@@ -87,4 +114,8 @@ There are two tracks, and both will be compared as guidance for the samplers.
   - Hardware: H100, partition `main`.
   - Environment: `~/envs/aime`.
   - Storage: the model cache and outputs live in `/mnt/data/namn` (linked from `~/hf_aime` and `~/outputs`).
-  - GPU budget: at most 0.4 × November usage (82.9 GPU-h per month), enforced by `~/vin_gpu_budget.sh`. Used so far in December: 0.51 GPU-h.
+  - GPU budget: at most 0.4 × November usage (82.9 GPU-h per month), enforced by `~/vin_gpu_budget.sh`. Used so far in December: about 6 GPU-h.
+- **Modal:**
+  - App: `modal/aime_app.py` (volume `nam-aime` in each workspace; use `--spawn` for detached runs).
+  - Spend guard: `modal/budget.py` refuses a launch whose worst case would leave less than $2.
+  - Workspaces: teleport, lmc-transformer, lmc-attention, onebillionword, thomasdavid0917.
