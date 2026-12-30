@@ -1,7 +1,7 @@
 """Screen block-diffusion chat checkpoints on the pinned AIME cohorts."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, replace
 import fcntl
@@ -17,7 +17,7 @@ from time import perf_counter
 from unittest.mock import patch
 
 from .math_base_benchmark import (
-    BENCHMARKS, extract_answer, grade_answer, load_benchmark, validate_question_slice,
+    BENCHMARKS, extract_answer, grade_answer, load_benchmark, numeric_answer, validate_question_slice,
 )
 from .paper_metrics import pass_at_k
 
@@ -69,6 +69,7 @@ class Generation:
     batch_forwards: int
     hit_max_length: bool
     stop_token_id: int | None = None
+    ledger: dict | None = None
 
     @property
     def tokens_generated(self):
@@ -410,6 +411,8 @@ def summarize(rows):
         extra["pass_at_k_math_verify"].update({
             str(k): mean(pass_at_k(sum(r), n, k) for r in verified.values())
             for k in PASS_K if 1 < k <= n})
+    if all("sdar_nfe" in row for row in rows):
+        extra.update(summarize_study(rows, n, pass_rates["1"]))
     return {
         "questions": len(counts),
         "samples_per_question": n,
@@ -422,6 +425,60 @@ def summarize(rows):
         "wall_time_seconds": sum(row["seconds"] for row in batches.values()),
         **extra,
     }
+
+
+def summarize_study(rows, n, avg):
+    groups = defaultdict(list)
+    for row in rows:
+        groups[row["prompt_id"]].append(row)
+    votes_correct = []
+    for samples in groups.values():
+        keys = []
+        for row in samples:
+            answer = row["extracted_answer"] if row["parsed"] else None
+            number = numeric_answer(answer, allow_degrees=True) if answer else None
+            keys.append(number if number is not None else answer)
+        votes = Counter(key for key in keys if key is not None)
+        if not votes:
+            votes_correct.append(False)
+            continue
+        selected = samples[keys.index(votes.most_common(1)[0][0])]
+        votes_correct.append(selected.get("correct_strict", selected["correct"]))
+    result = {
+        "avg_at_n": avg,
+        "maj_at_n": mean(votes_correct),
+        "mean_sdar_nfe": mean(row["sdar_nfe"] for row in rows),
+        "mean_verifier_calls": mean(row["verifier_calls"] for row in rows),
+        "mean_verifier_forward_equivalents": mean(row["verifier_forward_equivalents"] for row in rows),
+        "mean_walk_nfe": mean(row.get("walk_nfe", 0) for row in rows),
+        "mean_remask_steps": mean(row.get("remask_steps", 0) for row in rows),
+        "mean_total_cost": mean(row["total_cost"] for row in rows),
+        "mean_wall_seconds": mean(row["seconds"] for row in rows),
+    }
+    if all("correct_strict" in row for row in rows):
+        strict_counts = [sum(row["correct_strict"] for row in group) for group in groups.values()]
+        result["pass_at_k_strict"] = {str(k): mean(pass_at_k(c, n, k) for c in strict_counts)
+                                      for k in PASS_K if k <= n}
+    if all(row["arm"] in ("base", "tlc") for row in rows):
+        ordered = [sorted(group, key=lambda row: row["sample_index"]) for group in groups.values()]
+        correct_counts = [sum(row["correct"] for row in group) for group in ordered]
+        costs = [0.0] * len(ordered)
+        best = [None] * len(ordered)
+        curve = []
+        for i in range(n):
+            for j, group in enumerate(ordered):
+                row = group[i]
+                costs[j] += row["total_cost"]
+                score = row.get("prm_last")
+                if score is not None and (best[j] is None or score > best[j]["prm_last"]):
+                    best[j] = row
+            point = {"k": i + 1, "mean_total_cost": mean(costs),
+                     "pass_at_k": mean(pass_at_k(c, n, i + 1) for c in correct_counts)}
+            if all(row is not None for row in best):
+                point["prm_reranked_accuracy"] = mean(row["correct"] for row in best)
+            curve.append(point)
+        result["cumulative_sample_cost"] = curve
+    return result
 
 
 @contextmanager
@@ -447,7 +504,7 @@ def write_json(path, data):
     atomic_write(path, json.dumps(data, indent=2) + "\n")
 
 
-def pin_run(root, metadata):
+def pin_run(root, metadata, *, required_revision=None):
     path = root / "run.json"
     with file_lock(root / "run.lock"):
         if path.exists():
@@ -457,9 +514,13 @@ def pin_run(root, metadata):
             saved.pop("question_0_prompts", None)
             if saved != metadata:
                 raise ValueError(f"Run configuration conflicts with {path}")
+            if required_revision is not None and revision != required_revision:
+                raise ValueError(f"Saved model revision conflicts with {required_revision} in {path}")
             return revision
 
-        revision = os.environ.get("AIME_MODEL_REVISION")
+        revision = os.environ.get("AIME_MODEL_REVISION", required_revision)
+        if required_revision is not None and revision != required_revision:
+            raise ValueError(f"The sampler study requires model revision {required_revision}")
         if not revision:
             from huggingface_hub import HfApi
 
@@ -499,7 +560,7 @@ def rcd_scorer_name():
 
 
 def _standalone_math_verify(generation, answer):
-    """Fallback when the RCD LightEval fork is absent: Expr+Latex extraction, precision 6."""
+    """Score with standalone Math-Verify using Expr+Latex extraction and precision 6."""
     from math_verify import ExprExtractionConfig, LatexExtractionConfig, parse, verify
 
     targets = [ExprExtractionConfig(), LatexExtractionConfig()]
@@ -523,6 +584,14 @@ def grade_math_verify(generation, answer):
     return bool(rcd_math_scorer().compute(doc, ModelResponse(text=[generation])))
 
 
+def grade_strict_aime(generation, answer):
+    from .sdar_value.data import boxed_answer
+
+    extracted = boxed_answer(generation.split("\nProblem:", 1)[0])
+    value = numeric_answer(extracted, allow_degrees=True) if extracted is not None else None
+    return extracted, value is not None, value is not None and value == numeric_answer(answer, allow_degrees=True)
+
+
 def load_rcd_aime25():
     """yentinglin/aime_2025 in the same seeded order and id scheme as load_benchmark."""
     import numpy as np
@@ -537,6 +606,18 @@ def load_rcd_aime25():
              "answer": rows[int(i)]["answer"]} for i in order]
 
 
+def load_pilot_pool(path, split, count):
+    from .sdar_value.data import Problem
+
+    raw = path.read_bytes()
+    problems = [Problem(**row) for row in json.loads(raw)["problems"]]
+    selected = [problem for problem in problems
+                if problem.split == split and problem.year is None and problem.grader == "math"][:count]
+    if len(selected) != count or len({problem.id for problem in selected}) != count:
+        raise ValueError(f"{path} needs {count} distinct non-AIME problems in the {split} split")
+    return [asdict(problem) for problem in selected], hashlib.sha256(raw).hexdigest()
+
+
 def read_rows(path):
     if not path.exists():
         return []
@@ -548,7 +629,7 @@ def question_path(directory, index):
 
 
 def run_shard(directory, dataset, examples, start, end, *, samples, batch, seed, max_new_tokens,
-              get_adapter, math_verify=False):
+              get_adapter, math_verify=False, study_arm=None, get_reranker=None):
     """Checkpoint only complete questions, then publish the shard summary."""
     shard = directory / "shards" / f"{start:02d}-{end:02d}.json"
     with file_lock(shard.with_suffix(".lock")):
@@ -570,6 +651,7 @@ def run_shard(directory, dataset, examples, start, end, *, samples, batch, seed,
                     raise ValueError(f"Conflicting saved samples in {path}")
                 if not rows:
                     adapter = get_adapter()
+                    reranker = get_reranker() if get_reranker is not None else None
                     for chunk_index, first in enumerate(range(0, samples, batch)):
                         draw_seed = chunk_seed(seed, prompt_id, chunk_index)
                         size = min(batch, samples - first)
@@ -578,18 +660,28 @@ def run_shard(directory, dataset, examples, start, end, *, samples, batch, seed,
                             example["question"], seed=draw_seed, max_new_tokens=max_new_tokens,
                             batch_size=size,
                         )
-                        seconds = perf_counter() - started
                         if len(generations) != size:
                             raise ValueError(f"Expected {size} generations for {prompt_id}")
+                        prm_last = None
+                        if reranker is not None:
+                            steps, _, _ = reranker.score(example["question"], generations[0].text,
+                                                         truncate_left=True)
+                            prm_last = float(steps[-1])
+                        seconds = perf_counter() - started
                         for i, generation in enumerate(generations, first):
-                            parsed, correct = grade_answer(dataset, generation.text, example["answer"])
+                            if study_arm is not None and math_verify:
+                                extracted, parsed, correct = grade_strict_aime(generation.text, example["answer"])
+                            else:
+                                extracted = extract_answer(generation.text)
+                                parsed, correct = grade_answer(example.get("grader", dataset),
+                                                               generation.text, example["answer"])
                             rows.append({
                                 "prompt_id": prompt_id,
                                 "sample_index": i,
                                 "batch_chunk": chunk_index,
                                 "seed": draw_seed,
                                 "generated_text": generation.text,
-                                "extracted_answer": extract_answer(generation.text),
+                                "extracted_answer": extracted,
                                 "parsed": parsed,
                                 "correct": correct,
                                 "tokens_generated": generation.tokens_generated,
@@ -599,9 +691,17 @@ def run_shard(directory, dataset, examples, start, end, *, samples, batch, seed,
                                 "hit_max_length": generation.hit_max_length,
                             })
                             if math_verify:
-                                rows[-1]["correct_math_verify"] = grade_math_verify(
-                                    generation.text, example["answer"])
+                                grade = _standalone_math_verify if study_arm is not None else grade_math_verify
+                                rows[-1]["correct_math_verify"] = grade(generation.text, example["answer"])
+                            if study_arm is not None:
+                                add_study_ledger(rows[-1], generation, study_arm, prm_last)
+                                if math_verify:
+                                    rows[-1]["correct_strict"] = correct
+                                    rows[-1]["correct"] = rows[-1]["correct_math_verify"]
                     atomic_write(path, "".join(json.dumps(row) + "\n" for row in rows))
+                if study_arm is not None:
+                    for row in rows:
+                        validate_study_ledger(row, study_arm)
                 shard_rows.extend(rows)
 
         write_json(shard, {"dataset": dataset, "start": start, "end": end,
@@ -609,14 +709,45 @@ def run_shard(directory, dataset, examples, start, end, *, samples, batch, seed,
     return shard
 
 
-def publish_full_summaries(root, dataset, samples):
+def add_study_ledger(row, generation, arm, prm_last):
+    from .aime_samplers import PRM_EQUIVALENT
+
+    if generation.ledger is None:
+        if arm != "base":
+            raise RuntimeError("Search generation is missing its compute ledger")
+        ledger = dict(sdar_nfe=generation.nfe, verifier_calls=0, verifier_forward_equivalents=0.0,
+                      walk_forward_moves=0, walk_backward_moves=0, verifier_call_log=[])
+    else:
+        ledger = generation.ledger
+    row.update(ledger, arm=arm, token_ids=generation.token_ids, stop_token_id=generation.stop_token_id)
+    if prm_last is not None:
+        row.update(prm_last=prm_last, verifier_calls=1, verifier_forward_equivalents=PRM_EQUIVALENT,
+                   verifier_call_log=[{"value": prm_last}])
+    row["total_cost"] = row["sdar_nfe"] + row["verifier_forward_equivalents"]
+    validate_study_ledger(row, arm)
+
+
+def validate_study_ledger(row, arm):
+    from .aime_samplers import PRM_ARMS, PRM_EQUIVALENT
+
+    prm = arm in PRM_ARMS or "prm_last" in row
+    if (row["arm"] != arm
+            or row["sdar_nfe"] != row["nfe"] or row["nfe"] != row["batch_forwards"]
+            or row["verifier_calls"] != len(row["verifier_call_log"])
+            or row["verifier_forward_equivalents"] != (row["verifier_calls"] * PRM_EQUIVALENT if prm else 0)
+            or row["total_cost"] != row["sdar_nfe"] + row["verifier_forward_equivalents"]):
+        raise RuntimeError(f"Inconsistent sampler ledger for {row['prompt_id']} draw {row['sample_index']}")
+
+
+def publish_full_summaries(root, dataset, samples, *, pilot_count=None):
     directory = root / dataset
-    questions = [read_rows(question_path(directory, i)) for i in range(BENCHMARKS[dataset].count)]
+    count = BENCHMARKS[dataset].count if pilot_count is None else pilot_count
+    questions = [read_rows(question_path(directory, i)) for i in range(count)]
     if any(len(rows) != samples for rows in questions):
         return
     rows = [row for question in questions for row in question]
     write_json(directory / "summary.json", summarize(rows))
-    if all((root / name / "summary.json").exists() for name in DATASETS):
+    if pilot_count is None and all((root / name / "summary.json").exists() for name in DATASETS):
         combined = [row for name in DATASETS for i in range(BENCHMARKS[name].count)
                     for row in read_rows(question_path(root / name, i))]
         write_json(root / "summary.json", summarize(combined))
@@ -625,10 +756,10 @@ def publish_full_summaries(root, dataset, samples):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True, choices=MODELS)
-    parser.add_argument("--dataset", required=True, choices=DATASETS, action="append")
-    parser.add_argument("--samples", type=int, default=8)
+    parser.add_argument("--dataset", choices=DATASETS, action="append")
+    parser.add_argument("--samples", type=int)
     parser.add_argument("--batch", type=int,
-                        help="Samples per batch (default: all samples, or 1 for LLaDA2)")
+                        help="Samples per batch (default: all samples, or 1 for LLaDA2 and the study)")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--max-new-tokens", type=int)
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -637,10 +768,58 @@ def main(argv=None):
     parser.add_argument("--smoke", action="store_true",
                         help="Run two questions per dataset with two samples and 256 tokens")
     parser.add_argument("--temperature", type=float, help="LLaDA2-mini temperature override")
-    parser.add_argument("--prompt-style", choices=PROMPT_STYLES, default="sdar",
+    parser.add_argument("--prompt-style", choices=PROMPT_STYLES,
                         help="rcd: RCD paper protocol (lighteval prompt, yentinglin AIME25, "
                              "LightEval scoring); sdar8b only")
+    parser.add_argument("--arm", default="base",
+                        help="SDAR sampler study arm (default: base)")
+    parser.add_argument("--search-budget", type=int, choices=(64, 128),
+                        help="Per-sample walk/remask proposal cap; also labels study baselines")
+    parser.add_argument("--value-head", type=Path, help="Checkpoint for vgb_head")
+    parser.add_argument("--prm-device", default="cuda:0", help="Device for the bf16 PRM")
+    parser.add_argument("--tlc-steps", type=int, default=64,
+                        help="TLC steps per 64-token block; default reveals one token per forward")
+    parser.add_argument("--prm-rerank", action="store_true",
+                        help="Score Base samples with the PRM's last-step score and report the cost by k")
+    parser.add_argument("--pilot-pool", type=Path, help="SDAR value collection problems.json")
+    parser.add_argument("--pilot-split", choices=("val", "test", "train"), default="val")
+    parser.add_argument("--pilot-count", type=int, default=20)
     args = parser.parse_args(argv)
+    pilot = args.pilot_pool is not None
+    study = pilot or args.arm != "base" or args.search_budget is not None or args.prm_rerank
+    if args.samples is None:
+        args.samples = 4 if pilot else 16 if study else 8
+    if args.prompt_style is None:
+        args.prompt_style = "rcd" if study else "sdar"
+    pilot_examples = pilot_hash = None
+    if pilot == bool(args.dataset):
+        parser.error("Specify either --dataset or --pilot-pool")
+    if study:
+        from .aime_samplers import ARMS, SDAR_REVISION, make_sampler, sampler_config
+
+        if args.arm not in ARMS:
+            parser.error(f"--arm must be one of {', '.join(ARMS)}")
+        if args.model != "sdar8b" or args.batch not in (None, 1):
+            parser.error("Sampler study arms require --model sdar8b and --batch 1")
+        if args.arm == "vgb_head" and args.value_head is None:
+            parser.error("--arm vgb_head requires --value-head")
+        if args.prm_rerank and args.arm != "base":
+            parser.error("--prm-rerank requires --arm base")
+        if not 1 <= args.tlc_steps <= 64:
+            parser.error("--tlc-steps must be in 1..64")
+        args.search_budget = args.search_budget or 64
+        if args.max_new_tokens is None:
+            args.max_new_tokens = 1024
+        try:
+            arm_config = sampler_config(args.arm, args.search_budget, head_path=args.value_head,
+                                        prm_device=args.prm_device, tlc_steps=args.tlc_steps,
+                                        prm_rerank=args.prm_rerank)
+            if pilot:
+                if args.pilot_count < 1:
+                    parser.error("--pilot-count must be positive")
+                pilot_examples, pilot_hash = load_pilot_pool(args.pilot_pool, args.pilot_split, args.pilot_count)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     rcd = args.prompt_style == "rcd"
     if rcd and args.model != "sdar8b":
         parser.error("--prompt-style rcd requires --model sdar8b")
@@ -656,30 +835,40 @@ def main(argv=None):
         parser.error("--batch must be positive")
     if args.model == "llada2mini" and args.batch not in (None, 1):
         parser.error("LLaDA2 supports only --batch 1")
-    batch = min(args.batch or args.samples, args.samples) if args.model != "llada2mini" else 1
+    batch = 1 if study or args.model == "llada2mini" else min(args.batch or args.samples, args.samples)
     settings = MODELS[args.model]
     if args.temperature is not None:
         if args.model != "llada2mini" or not math.isfinite(args.temperature) or args.temperature < 0:
             parser.error("--temperature requires llada2mini and a finite nonnegative value")
         settings = replace(settings, temperature=args.temperature or 0.0)
-    datasets = tuple(dict.fromkeys(args.dataset))
+    datasets = (f"pilot-{args.pilot_split}",) if pilot else tuple(dict.fromkeys(args.dataset))
     try:
-        slices = {name: validate_question_slice(BENCHMARKS[name].count, 1,
+        slices = {name: validate_question_slice(len(pilot_examples) if pilot else BENCHMARKS[name].count, 1,
                                                 args.question_start, args.question_end)
                   for name in datasets}
     except ValueError as error:
         parser.error(str(error))
     run_name = (f"seed-{args.seed}-n{args.samples}-b{batch}-len{args.max_new_tokens}"
                 f"-t{settings.temperature}" + ("-rcd-v2" if rcd else ""))
+    if study:
+        run_name += f"-{args.arm}-s{args.search_budget}"
+        if args.arm == "tlc" and args.tlc_steps != 64:
+            run_name += f"-steps{args.tlc_steps}"
+        if args.prm_rerank:
+            run_name += "-prm-last"
+        if pilot:
+            run_name += f"-pilot-{args.pilot_split}-{args.pilot_count}-{pilot_hash[:12]}"
     root = args.output_dir / args.model / run_name
     dataset_revisions = {name: BENCHMARKS[name].revision for name in DATASETS}
-    if rcd:
+    if pilot:
+        dataset_revisions = {}
+    elif rcd:
         dataset_revisions["aime25"] = RCD_AIME25[1]
     revision = pin_run(root, {
-        "protocol": "aime-screen-v2",
+        "protocol": "aime-sampler-study-v1" if study else "aime-screen-v2",
         "model": args.model,
         "decode": asdict(settings),
-        "method": "Base",
+        "method": args.arm if study else "Base",
         "dtype": "bfloat16",
         "batch_size": batch,
         "seed": args.seed,
@@ -687,20 +876,38 @@ def main(argv=None):
         "max_new_tokens": args.max_new_tokens,
         "math_instruction": MATH_INSTRUCTION,
         "dataset_revisions": dataset_revisions,
-        **({"prompt_style": "rcd", "rcd_query_template": RCD_QUERY_TEMPLATE,
-            "aime25_source": list(RCD_AIME25), "secondary_grader": rcd_scorer_name()} if rcd else {}),
-    })
+        **({"prompt_style": "rcd", "rcd_query_template": RCD_QUERY_TEMPLATE} if rcd else {}),
+        **({"aime25_source": list(RCD_AIME25)} if rcd and not pilot else {}),
+        **({"secondary_grader": rcd_scorer_name()} if rcd and not study else {}),
+        **({"primary_grader": "math-verify-standalone", "secondary_grader": "strict_last_box"}
+           if rcd and study and not pilot else {}),
+        **({"sampler": arm_config} if study else {}),
+        **({"pilot": {"split": args.pilot_split, "count": args.pilot_count, "pool_sha256": pilot_hash,
+                      "problem_ids": [row["id"] for row in pilot_examples]}} if pilot else {}),
+    }, required_revision=SDAR_REVISION if study else None)
 
     @cache
     def get_adapter():
-        return load_adapter(args.model, settings, revision, prompt_style=args.prompt_style)
+        adapter = load_adapter(args.model, settings, revision, prompt_style=args.prompt_style)
+        if study:
+            return make_sampler(adapter, args.arm, args.search_budget, head_path=args.value_head,
+                                prm_device=args.prm_device, tlc_steps=args.tlc_steps)
+        return adapter
+
+    @cache
+    def get_reranker():
+        from .sdar_value.prm import PRMScorer
+
+        return PRMScorer(device=args.prm_device)
 
     print(f"{settings.hub}@{revision} -> {root}", flush=True)
     for dataset, (start, end) in slices.items():
         directory = root / dataset
         shard = directory / "shards" / f"{start:02d}-{end:02d}.json"
         if not shard.exists():
-            if rcd and dataset == "aime25":
+            if pilot:
+                examples = pilot_examples
+            elif rcd and dataset == "aime25":
                 examples = load_rcd_aime25()
             else:
                 examples = load_benchmark(dataset, BENCHMARKS[dataset].count)
@@ -713,8 +920,9 @@ def main(argv=None):
 
             run_shard(directory, dataset, examples, start, end, samples=args.samples, batch=batch,
                       seed=args.seed, max_new_tokens=args.max_new_tokens, get_adapter=get_audited_adapter,
-                      math_verify=rcd)
-        publish_full_summaries(root, dataset, args.samples)
+                      math_verify=rcd and not pilot, study_arm=args.arm if study else None,
+                      get_reranker=get_reranker if args.prm_rerank else None)
+        publish_full_summaries(root, dataset, args.samples, pilot_count=args.pilot_count if pilot else None)
         print(shard, flush=True)
 
 

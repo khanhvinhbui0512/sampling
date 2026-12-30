@@ -58,12 +58,12 @@ class PRMScorer:
         return self.tokenizer.encode(text, add_special_tokens=False)
 
     @torch.inference_mode()
-    def score(self, question, text):
-        """Return (per-step P(correct), steps kept). Trailing steps are dropped only past the context limit."""
+    def score(self, question, text, *, truncate_left=False):
+        """Return (per-step P(correct), steps scored, total steps)."""
         steps = split_steps(text)
         kept = len(steps)
         ids = self.encode(question, steps)
-        while len(ids) > MAX_CONTEXT and kept > 1:
+        while not truncate_left and len(ids) > MAX_CONTEXT and kept > 1:
             kept -= 1
             ids = self.encode(question, steps[:kept])
         input_ids = torch.tensor([ids[-MAX_CONTEXT:]], device=self.device)
@@ -73,7 +73,7 @@ class PRMScorer:
         step_scores = probs[mask][:, 1].cpu().tolist()
         if not step_scores:
             raise ValueError("No step separator survived encoding")
-        return step_scores, kept, len(steps)
+        return step_scores, len(step_scores) if truncate_left else kept, len(steps)
 
 
 def best_of_n(groups, name):

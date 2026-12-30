@@ -18,6 +18,9 @@ from src.text_generation.sdar_value.features import (
     block_causal_mask, block_features, generated_stats, live_features, rollout_snapshots,
     select_trajectory_states, snapshot_indices,
 )
+from src.text_generation.sdar_value.partial_eval import (
+    load_prm_cache, score_prm, select_masked_snapshot, select_snapshot, verifier_gate, within_problem_auroc,
+)
 from src.text_generation.sdar_value.train import ValueHead, auroc, best_of_n, ece, fit_head, metrics, read_collection
 
 
@@ -355,3 +358,75 @@ def test_metrics_and_end_state_reranking():
                   for i, answer in enumerate(["1", "002", "2"])]}
     result = best_of_n(test, {"value": np.array([0.1, 0.9, 0.2, 0.7, 0.6])}, rows)
     assert result == {"questions": 1, "n": 3, "value": 1.0, "mean_accuracy": 1 / 3, "majority_vote": 0.0}
+
+
+def test_partial_within_problem_auroc_pools_pairs_and_bootstraps_mixed_problems():
+    mixed = [([1, 0, 0, 0], [0.8, 0.6, 0.8, 0.9]), ([0, 1], [0.1, 0.2])]
+    unmixed = [([1, 1], [0.0, 0.1]), ([0, 0], [0.9, 1.0])]
+    assert within_problem_auroc(mixed + unmixed) == {
+        "auroc": 0.625, "pairs": 4, "mixed_problems": 2, "ci95": [0.5, 1.0],
+    }
+    assert within_problem_auroc(unmixed) == {"auroc": None, "pairs": 0, "mixed_problems": 0, "ci95": None}
+
+
+def test_partial_snapshot_selection_uses_clean_boundaries_and_last_block():
+    fractions = np.array([1.0, 0.50, 0.65, 0.20, 1.0, 0.80])
+    blocks = np.array([6, 3, 4, 2, 5, 4])
+    masked = np.array([False, False, True, False, False, False])
+    assert select_snapshot(fractions, blocks, masked, 0.25) == 1
+    assert select_snapshot(fractions, blocks, masked, 0.50) == 1
+    assert select_snapshot(fractions, blocks, masked, 0.60) == 5
+    assert select_snapshot(fractions, blocks, masked, 0.90) == 4
+    assert select_snapshot(fractions, blocks, masked, 1.0) == 0
+    assert select_snapshot(fractions[1:4], blocks[1:4], masked[1:4], 0.60) is None
+    assert select_snapshot(fractions, blocks, np.ones_like(masked), 1.0) is None
+
+
+def test_gate_uses_real_masked_states_and_reports_incomplete_coverage():
+    fractions = np.array([1.0, 0.51, 0.45, 0.8])
+    masked = np.array([False, False, True, True])
+    assert select_masked_snapshot(fractions, masked, 0.5) == 2
+    assert select_masked_snapshot(fractions, masked, 0.25) is None
+    summary = {"rollouts": 4, "missing_snapshots": 0, "scorers": {
+        "masked_value": {"rollouts": 3, "within_problem": {"auroc": 0.9}},
+        "prm_search": {"rollouts": 4, "within_problem": {"auroc": 0.55}},
+    }}
+    assert verifier_gate(summary, True)["verifiers"] == {
+        "masked_value": {"auroc": 0.9, "passed": None, "scored_rollouts": 3},
+        "prm_search": {"auroc": 0.55, "passed": True, "scored_rollouts": 4},
+    }
+
+
+@pytest.mark.parametrize("tail", [b'{"problem_id": "\xe2', b""])
+def test_partial_prm_cache_resumes_after_unterminated_line(tmp_path, tail):
+    path = tmp_path / "cache.jsonl"
+    first = b'{"problem_id":"p","sample_index":0,"prefix_tokens":20}'
+    second = b'{"problem_id":"p","sample_index":1,"prefix_tokens":30}\n'
+    path.write_bytes(first + (b"\n" + tail if tail else b""))
+    with path.open("a+b") as handle:
+        handle.seek(0)
+        assert list(load_prm_cache(handle)) == [("p", 0, 20)]
+        handle.write(second)
+    assert path.read_bytes() == first + b"\n" + second
+
+
+@pytest.mark.parametrize("truncate_left", [False, True])
+def test_partial_prm_blank_prefix_and_missing_step_scores(monkeypatch, truncate_left):
+    monkeypatch.setattr("src.text_generation.sdar_value.partial_eval.PRM_TRUNCATE_LEFT", truncate_left)
+
+    def score(question, text, **options):
+        assert (question, text) == ("Question", "")
+        assert options == ({"truncate_left": True} if truncate_left else {})
+        return [0.75], 1, 1
+
+    result = score_prm(SimpleNamespace(score=score), "Question", "")
+    assert result["empty_prefix"]
+    assert result["step_scores"] == [0.75]
+    assert result["prm"] == pytest.approx(dict.fromkeys(("last", "min", "mean", "prod"), 0.75))
+
+    def no_separator(question, text, **options):
+        raise ValueError("No step separator survived encoding")
+
+    for missing in (no_separator, lambda *_, **__: ([], 0, 1)):
+        result = score_prm(SimpleNamespace(score=missing), "Question", "")
+        assert result == {"empty_prefix": True, "step_scores": [], "steps": 1, "steps_scored": 0, "prm": None}
