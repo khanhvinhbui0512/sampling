@@ -129,6 +129,22 @@ VinUni job `72385` verified all 960 Base candidates and their token-identical re
 
 BoN returns a single candidate selected by Qwen. The frozen S = 128 BoN@3 control had a guided-to-reranker cost ratio of 0.723, outside the preregistered 0.90–1.10 interval. BoN@2 has a closer realized cost to S = 128 VGB and is descriptive at that budget. The other AIME sampler arrays remain in progress or queued.
 
+## 6. Exploratory controls from the 26 December comparison
+
+The extension adds VGR with and without replacement, Temperature-only with SDAR's native threshold decoder at temperature 0.75, VGB-Momentum with constant value 0.5, CARS repair using a boxed-integer format constraint, and BoN-MMR from the scored Base draws. CECS jobs `7047` and `7049` passed 76 CPU tests. The Modal validation pilot uses the original 20 validation questions and four draws per question. Temperature-only is shared across the two proposal budgets.
+
+VinUni job `72392` evaluated BoN-MMR on the cached 960 scored AIME draws, with one archive per question and 64 seeded permutations of disjoint candidate groups. Ordinary BoN was evaluated on the same groups for the paired comparison.
+
+| Candidate group | BoN-MMR | BoN on the same groups | Forward-equivalents per selected answer |
+|---|---:|---:|---:|
+| 2 | 4.12% | 5.01% | 484.27 |
+| 3 | 4.56% | 6.15% | 726.41 |
+| 4 | 4.96% | 6.91% | 968.55 |
+| 8 | 6.22% | 8.57% | 1,937.10 |
+| 16 | 10.00% | 10.00% | 3,874.20 |
+
+With a single group of 16, the archive is empty when the only answer is selected, so the two selectors agree.
+
 ## Infrastructure
 
 - **CECS:**
