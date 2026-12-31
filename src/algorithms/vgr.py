@@ -17,6 +17,8 @@ def sample_vgr(harness, task, examples, verifier=None, config=None):
     if sampling not in {"multinomial", "gumbel_top_k"}:
         raise ValueError("Unknown VGR candidate sampling policy")
     max_steps = max((len(state) for state in states), default=0)
+    if config.get("max_steps") is not None:
+        max_steps = min(max_steps, int(config["max_steps"]))
     stats = [{"forward": 0, "backward": 0, "switch_up": 0, "switch_down": 0, "forced": 0, "nfe": 0} for _ in examples]
 
     progress = tqdm(range(max_steps), desc=str(config.get("progress_desc", "VGR inference"))) if config.get("progress") else range(max_steps)

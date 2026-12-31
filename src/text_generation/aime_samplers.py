@@ -10,21 +10,34 @@ import torch
 from src.algorithms.diffusion_baselines import sample_two_temperatures
 from src.algorithms.vgb import sample_vgb
 from src.algorithms.vgb_momentum import sample_vgb_momentum
+from src.algorithms.vgr import sample_vgr
 
+from .aime_cars import CARS_REPAIR_TOKENS, cars_repair
 from .aime_screen import Generation
 from .sdar_value.features import block_features, generated_stats, live_features
 
 
 ARMS = ("base", "tlc", "remdm", "vgb_prm", "vgb_mom_prm", "vgb_head", "vgb_const")
+EXTENSION_ARMS = ("temperature", "vgr", "vgr_swr", "vgb_mom_const", "cars")
+VGR_ARMS = ("vgr", "vgr_swr")
+CONSTANT_ARMS = ("vgb_const", "vgb_mom_const")
+MOMENTUM_ARMS = ("vgb_mom_prm", "vgb_mom_const")
 SDAR_REVISION = "421b64ca04e1ca4d84faddb0fc7ab89e1dc25066"
-PRM_ARMS = ("vgb_prm", "vgb_mom_prm")
+PRM_ARMS = ("vgb_prm", "vgb_mom_prm", *VGR_ARMS)
 PRM_EQUIVALENT = 0.93
 TOKEN_TEMPERATURE = 0.6
+TEMPERATURE_ONLY = 0.75
 GUIDE = dict(B=1, K=2, L_f=1, L_b=1, temperature=TOKEN_TEMPERATURE,
              forward_selection="high_conf", backward_selection="low_conf", up_prob=0.2,
              gamma=1.0, chi=1.0, terminal_keep_best=True, terminal_force_complete=False,
              terminal_value="learned", terminal_candidate_value="learned",
              terminal_accept_without_exact=True, stop_on_eos=False, **{"lambda": 0.0})
+
+
+def rollout_config(arm):
+    return dict(K=GUIDE["K"], L_f=GUIDE["L_f"], temperature=TOKEN_TEMPERATURE,
+                stop_on_eos=False, terminal_candidate_value="learned",
+                candidate_sampling="gumbel_top_k" if arm == "vgr_swr" else "multinomial")
 
 
 def sampler_config(arm, budget, *, head_path=None, prm_device="cuda:0", tlc_steps=64,
@@ -42,15 +55,24 @@ def sampler_config(arm, budget, *, head_path=None, prm_device="cuda:0", tlc_step
     if arm.startswith("vgb_"):
         config["guide"] = GUIDE.copy()
         config["budget_unit"] = "proposal_steps_including_switches_and_stalls"
-    if arm == "vgb_const":
+    if arm in CONSTANT_ARMS:
         config["constant_value"] = 0.5
+    if arm in VGR_ARMS:
+        config["rollout"] = rollout_config(arm)
+        config["budget_unit"] = "forward_rollout_steps"
+    if arm == "temperature":
+        config["temperature"] = dict(token_temperature=TEMPERATURE_ONLY, schedule="sdar_dynamic_threshold")
+    if arm == "cars":
+        config["cars"] = dict(repair_tokens=CARS_REPAIR_TOKENS, temperature=TOKEN_TEMPERATURE,
+                              acceptance="final_boxed_integer_0_to_999", fallback="original_draft")
+        config["budget_unit"] = "additional_sdar_forwards_on_terminal_block"
     if arm == "tlc":
         config["tlc"] = dict(steps=tlc_steps, token_temperature=TOKEN_TEMPERATURE,
                              position_temperature=1.0)
     if arm == "remdm":
         config["remdm"] = dict(initial_reveal_fraction=28 / 32, remask_count=1,
                                token_temperature=TOKEN_TEMPERATURE)
-    if arm.startswith("vgb_") or arm == "remdm":
+    if arm.startswith("vgb_") or arm in (*VGR_ARMS, "remdm"):
         config["block_budget"] = "cumulative_floor_by_initial_masks_in_rounded_window"
     return config
 
@@ -88,15 +110,18 @@ class Ledger:
     walk_switches: int = 0
     walk_stalls: int = 0
     remask_steps: int = 0
+    cars_nfe: int = 0
+    cars_checks: int = 0
+    cars_accepted: bool = False
     verifier_call_log: list = field(default_factory=list)
 
     def finish(self, actual_nfe, arm, budget):
         if actual_nfe != sum((self.prefill_nfe, self.commit_nfe, self.completion_nfe,
-                              self.walk_nfe, self.head_feature_nfe)):
+                              self.walk_nfe, self.head_feature_nfe, self.cars_nfe)):
             raise RuntimeError("SDAR forward totals disagree with the sampler ledger")
         transitions = (self.walk_forward_moves + self.walk_backward_moves
                        + self.walk_switches + self.walk_stalls)
-        if transitions != self.walk_nfe or self.walk_nfe + self.remask_steps > budget:
+        if transitions != self.walk_nfe or self.walk_nfe + self.remask_steps + self.cars_nfe > budget:
             raise RuntimeError("Walk transitions disagree with the sampler budget")
         verifier_calls = len(self.verifier_call_log)
         if ((arm not in (*PRM_ARMS, "vgb_head") and verifier_calls)
@@ -254,9 +279,11 @@ class ModelValue:
         return score
 
 
-def complete_threshold(harness, block, generator):
+def complete_threshold(harness, block, generator, *, temperature=None):
     """Complete a search draft with SDAR's Base rule (one-token minimum quota)."""
     settings = harness.adapter.settings
+    if temperature is None:
+        temperature = settings.temperature
     for _ in range(block.shape[1]):
         masked = block.eq(harness.mask_id)
         if not masked.any().item():
@@ -264,12 +291,12 @@ def complete_threshold(harness, block, generator):
         # Use Base confidence, including its original normalization over the vocabulary.
         logits, _ = harness.forward(block, store_kv=False)
         confidence_probs = logits.softmax(dim=-1) if harness.adapter.prompt_style == "rcd" else None
-        sample_logits = logits / settings.temperature
+        sample_logits = logits / temperature
         sample_logits[..., harness.mask_id] = -torch.inf
         probs = sample_logits.softmax(dim=-1)
         candidates = torch.multinomial(probs[0], num_samples=1, generator=generator)[None]
         if confidence_probs is None:
-            confidence_probs = (logits / settings.temperature).softmax(dim=-1)
+            confidence_probs = (logits / temperature).softmax(dim=-1)
         confidence = confidence_probs.gather(-1, candidates).squeeze(-1).masked_fill(~masked, -torch.inf)
         high = confidence > settings.threshold
         fallback = torch.zeros_like(high).scatter_(-1, confidence.topk(1).indices, True)
@@ -314,7 +341,7 @@ def remdm_block(harness, block, quota, generator):
 def walk_block(harness, task, example, arm, verifier, quota):
     before = harness.adapter.nfe
     before_features = harness.ledger.head_feature_nfe
-    sampler = sample_vgb_momentum if arm == "vgb_mom_prm" else sample_vgb
+    sampler = sample_vgb_momentum if arm in MOMENTUM_ARMS else sample_vgb
     result, = sampler(harness, task, [example], verifier, dict(GUIDE, max_steps=quota))
     stats = result["stats"]
     walk_nfe = harness.adapter.nfe - before - (harness.ledger.head_feature_nfe - before_features)
@@ -338,11 +365,23 @@ def walk_block(harness, task, example, arm, verifier, quota):
     return harness.block_tensor(result["state"])
 
 
+def rollout_block(harness, task, example, arm, verifier, quota):
+    before = harness.adapter.nfe
+    result, = sample_vgr(harness, task, [example], verifier, dict(rollout_config(arm), max_steps=quota))
+    nfe = harness.adapter.nfe - before
+    stats = result["stats"]
+    if nfe != stats["nfe"] or nfe != stats["forward"] or nfe > quota:
+        raise RuntimeError("VGR rollout and SDAR forward ledgers disagree")
+    harness.ledger.walk_nfe += nfe
+    harness.ledger.walk_forward_moves += nfe
+    return harness.block_tensor(result["state"])
+
+
 class SearchSampler:
     def __init__(self, adapter, arm, budget, *, verifier=None, tlc_steps=64):
-        if arm not in ARMS[1:]:
+        if arm not in (*ARMS[1:], *EXTENSION_ARMS):
             raise ValueError(f"Unknown SDAR search sampler {arm}")
-        if arm.startswith("vgb_") and verifier is None:
+        if (arm.startswith("vgb_") or arm in VGR_ARMS) and verifier is None:
             raise ValueError(f"{arm} requires a verifier")
         self.adapter = adapter
         self.arm = arm
@@ -424,9 +463,16 @@ class SearchSampler:
                 block = remdm_block(harness, block, quota, generator)
                 if ledger.remask_steps - before_remasks != quota or adapter.nfe - before_nfe != count + quota:
                     raise RuntimeError("ReMDM remasks or SDAR forwards disagree with the block budget")
+            elif self.arm in ("temperature", "cars"):
+                temperature = TEMPERATURE_ONLY if self.arm == "temperature" else None
+                block = complete_threshold(harness, block, generator, temperature=temperature)
+                if self.arm == "cars":
+                    block = cars_repair(harness, block, self.budget, last_block=harness.end == total,
+                                        temperature=TOKEN_TEMPERATURE)
             else:
                 if quota:
-                    block = walk_block(harness, task, example, self.arm, self.verifier, quota)
+                    navigate = rollout_block if self.arm in VGR_ARMS else walk_block
+                    block = navigate(harness, task, example, self.arm, self.verifier, quota)
                 block = complete_threshold(harness, block, generator)
             finished = block[0].tolist()
             locked = harness.prompt_tokens
@@ -464,6 +510,6 @@ def make_sampler(adapter, arm, budget, *, head_path=None, prm_device="cuda:0", t
         from .sdar_value.prm import PRMScorer
 
         verifier = ModelValue(PRMScorer(device=prm_device), prm=True)
-    elif arm == "vgb_const":
+    elif arm in CONSTANT_ARMS:
         verifier = ConstantValue()
     return SearchSampler(adapter, arm, budget, verifier=verifier, tlc_steps=tlc_steps)

@@ -10,6 +10,8 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from src.text_generation.aime_analysis import holm_adjust, match_rerank_size, reranked_accuracy
+from src.text_generation.aime_cars import has_aime_answer
+from src.text_generation.aime_extension_analysis import mmr_selection
 from src.text_generation.aime_samplers import (
     Ledger, ModelValue, SDARBlockHarness, SearchSampler, allocate_budget, make_sampler,
 )
@@ -141,7 +143,7 @@ def test_budget_is_proportional_over_rounded_blocks(budget):
     assert allocate_budget([0, 3, 0, 5], budget) == [0, 3 * budget // 8, 0, 5 * budget // 8]
 
 
-@pytest.mark.parametrize("arm", ["tlc", "remdm", "vgb_const"])
+@pytest.mark.parametrize("arm", ["tlc", "remdm", "vgb_const", "vgb_mom_const", "temperature", "cars"])
 def test_sampler_ledger_determinism_and_finished_blocks(arm):
     adapter = tiny_adapter()
     sampler = make_sampler(adapter, arm, 64, tlc_steps=4)
@@ -168,8 +170,10 @@ def test_sampler_ledger_determinism_and_finished_blocks(arm):
     if arm == "remdm":
         assert ledger["remask_steps"] == 64
         assert ledger["completion_nfe"] == 19 + 64
-    if arm == "vgb_const":
+    if arm in ("vgb_const", "vgb_mom_const"):
         assert 0 < ledger["walk_forward_moves"] <= ledger["walk_nfe"] <= 64
+    if arm == "cars":
+        assert ledger["cars_checks"] == 1 and ledger["cars_nfe"] == 0
 
 
 def test_eos_stops_after_commit_while_other_special_token_does_not():
@@ -222,7 +226,7 @@ def test_head_uses_counted_candidate_features_and_sums_committed_prefix():
     torch.testing.assert_close(received[second_block_first_score][:, :2], expected_current_mean)
 
 
-@pytest.mark.parametrize("arm", ["vgb_prm", "vgb_mom_prm"])
+@pytest.mark.parametrize("arm", ["vgb_prm", "vgb_mom_prm", "vgr", "vgr_swr"])
 def test_prm_weights_and_calls(arm):
     adapter = tiny_adapter()
     calls = []
@@ -240,6 +244,33 @@ def test_prm_weights_and_calls(arm):
     assert all(question == "q" and truncate_left for question, _, truncate_left in calls)
     assert all(entry["value"] == pytest.approx(0.4) for entry in ledger["verifier_call_log"])
     assert MASK not in sample.token_ids
+    if arm in ("vgr", "vgr_swr"):
+        assert ledger["verifier_calls"] == 2 * ledger["walk_forward_moves"]
+        assert ledger["walk_backward_moves"] == 0
+
+
+def test_cars_checks_only_answer_format_and_keeps_draft_when_repair_fails():
+    assert has_aime_answer(r"therefore \boxed{007}")
+    assert not has_aime_answer(r"therefore \boxed{1000}")
+    assert not has_aime_answer(r"therefore \boxed{1.25}")
+    adapter = tiny_adapter(stop_at=7)
+    adapter.tokenizer.decode = lambda tokens, **kwargs: "no boxed answer"
+    original, = adapter.generate("q", seed=82, max_new_tokens=9)
+    sample, = make_sampler(adapter, "cars", 64).generate("q", seed=82, max_new_tokens=9)
+    assert sample.stop_token_id == EOS and sample.token_ids == original.token_ids
+    assert 0 < sample.ledger["cars_nfe"] <= 64
+    assert sample.ledger["cars_checks"] > 1
+    assert not sample.ledger["cars_accepted"]
+
+
+def test_bon_mmr_one_pool_matches_bon_without_an_archive():
+    rows = [
+        {"sample_index": 0, "token_ids": [1, 2, 3], "prm_last": 0.4, "correct": False},
+        {"sample_index": 1, "token_ids": [2, 3, 4], "prm_last": 0.8, "correct": True},
+        {"sample_index": 2, "token_ids": [5, 6, 7], "prm_last": 0.8, "correct": False},
+    ]
+    assert mmr_selection(rows[::-1], 3) == (1.0, 1.0)
+    assert mmr_selection(rows, 2) == mmr_selection(rows[::-1], 2)
 
 
 def test_left_truncation_keeps_the_latest_prm_steps(monkeypatch):

@@ -795,10 +795,10 @@ def main(argv=None):
     if pilot == bool(args.dataset):
         parser.error("Specify either --dataset or --pilot-pool")
     if study:
-        from .aime_samplers import ARMS, SDAR_REVISION, make_sampler, sampler_config
+        from .aime_samplers import ARMS, EXTENSION_ARMS, SDAR_REVISION, make_sampler, sampler_config
 
-        if args.arm not in ARMS:
-            parser.error(f"--arm must be one of {', '.join(ARMS)}")
+        if args.arm not in (*ARMS, *EXTENSION_ARMS):
+            parser.error(f"--arm must be one of {', '.join((*ARMS, *EXTENSION_ARMS))}")
         if args.model != "sdar8b" or args.batch not in (None, 1):
             parser.error("Sampler study arms require --model sdar8b and --batch 1")
         if args.arm == "vgb_head" and args.value_head is None:
