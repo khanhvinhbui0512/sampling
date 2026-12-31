@@ -1,6 +1,6 @@
 # AIME inference-time sampler study: progress
 
-Last updated: 2026-12-30.
+Last updated: 2026-12-31.
 
 **Goal.** Pick a masked diffusion model (MDM) whose AIME accuracy is low but not zero. Build a verifier for it, then compare inference-time samplers (VGB, VGB-Momentum, ReMDM, TLC) on AIME 2024 and 2025. AIME 2024/25 is never used for training or validation.
 
@@ -113,7 +113,21 @@ Qwen passes for prefix ranking. Check its ability to distinguish live proposals 
 
 The 20-question, four-draw validation pilot finished. CECS job `7030` validated all 1,120 measured rollouts and confirmed token parity for the 80 shared Base and reranking draws. At search budget 128, Qwen-guided VGB averaged **67.50%** accuracy and **315.56** forward-equivalents, while Base averaged **73.75%** and **116.95**. The pilot fixed TLC at 24 and 39 steps and PRM reranking at k = 2 and k = 3 for search budgets 64 and 128, respectively. The Qwen-guided cost relative to Base and the constant-value control is measured again on AIME; matched-compute claims depend on the realized ratios.
 
-The AIME24/25 grid is staged at 1,024 tokens with 16 draws per arm. VinUni accepted the first 16 arrays, `72189`–`72204`. The other 12 arrays are staged behind the site's 100-task submission limit. This batch uses code `10c5d57`, the frozen pilot cost matches, and the complete held-out verifier report. After both submission streams succeed, run the paired analysis and report avg@n, unbiased pass@k, maj@k, parse and truncation rates, NFE, verifier calls, wall time, and paired intervals.
+The AIME24/25 grid uses 1,024 tokens and 16 draws per arm. VinUni accepted the first 16 arrays, `72189`–`72204`, and then accepted the remaining 12 as slots opened under the site's 100-task submission limit. This batch uses code `10c5d57`, the frozen pilot cost matches, and the complete held-out verifier report. CPU job `72384` depends on both streams and will produce the paired analysis with avg@n, unbiased pass@k, maj@k, parse and truncation rates, NFE, verifier calls, wall time, and paired intervals.
+
+## 5. Verified AIME results through the BoN check
+
+VinUni job `72385` verified all 960 Base candidates and their token-identical reranker runs. The Base, Qwen BoN, Qwen-guided VGB and constant-value VGB results cover both years, with the search arms complete at S = 64 and 128. At the 31 December snapshot, 12 of 28 arrays had finished and all 28 had been submitted.
+
+| Answer selection method | AIME24 | AIME25 | Pooled | Mean cost per answer |
+|---|---:|---:|---:|---:|
+| Base, one draw | 5.21% | 1.46% | 3.33% | 241.21 |
+| Qwen BoN@2 | 7.33% | 2.50% | 4.92% | 484.27 |
+| Qwen BoN@3 | 8.80% | 3.24% | 6.02% | 726.41 |
+| Qwen-guided VGB, S = 128 | 4.38% | 2.08% | 3.23% | 525.13 |
+| Constant-value VGB, S = 128 | 4.79% | 1.67% | 3.23% | 320.60 |
+
+BoN returns a single candidate selected by Qwen. The frozen S = 128 BoN@3 control had a guided-to-reranker cost ratio of 0.723, outside the preregistered 0.90–1.10 interval. BoN@2 has a closer realized cost to S = 128 VGB and is descriptive at that budget. The other AIME sampler arrays remain in progress or queued.
 
 ## Infrastructure
 
