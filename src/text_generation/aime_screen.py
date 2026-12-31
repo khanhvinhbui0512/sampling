@@ -713,7 +713,7 @@ def add_study_ledger(row, generation, arm, prm_last):
     from .aime_samplers import PRM_EQUIVALENT
 
     if generation.ledger is None:
-        if arm != "base":
+        if arm not in ("base", "temperature"):
             raise RuntimeError("Search generation is missing its compute ledger")
         ledger = dict(sdar_nfe=generation.nfe, verifier_calls=0, verifier_forward_equivalents=0.0,
                       walk_forward_moves=0, walk_backward_moves=0, verifier_call_log=[])

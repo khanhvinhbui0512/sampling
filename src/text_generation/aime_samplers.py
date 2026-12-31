@@ -1,7 +1,8 @@
 """Sampler study arms for SDAR's KV-cached physical blocks."""
 
 from contextlib import nullcontext
-from dataclasses import asdict, dataclass, field
+from copy import copy
+from dataclasses import asdict, dataclass, field, replace
 import hashlib
 from pathlib import Path
 
@@ -279,11 +280,9 @@ class ModelValue:
         return score
 
 
-def complete_threshold(harness, block, generator, *, temperature=None):
+def complete_threshold(harness, block, generator):
     """Complete a search draft with SDAR's Base rule (one-token minimum quota)."""
     settings = harness.adapter.settings
-    if temperature is None:
-        temperature = settings.temperature
     for _ in range(block.shape[1]):
         masked = block.eq(harness.mask_id)
         if not masked.any().item():
@@ -291,12 +290,12 @@ def complete_threshold(harness, block, generator, *, temperature=None):
         # Use Base confidence, including its original normalization over the vocabulary.
         logits, _ = harness.forward(block, store_kv=False)
         confidence_probs = logits.softmax(dim=-1) if harness.adapter.prompt_style == "rcd" else None
-        sample_logits = logits / temperature
+        sample_logits = logits / settings.temperature
         sample_logits[..., harness.mask_id] = -torch.inf
         probs = sample_logits.softmax(dim=-1)
         candidates = torch.multinomial(probs[0], num_samples=1, generator=generator)[None]
         if confidence_probs is None:
-            confidence_probs = (logits / temperature).softmax(dim=-1)
+            confidence_probs = (logits / settings.temperature).softmax(dim=-1)
         confidence = confidence_probs.gather(-1, candidates).squeeze(-1).masked_fill(~masked, -torch.inf)
         high = confidence > settings.threshold
         fallback = torch.zeros_like(high).scatter_(-1, confidence.topk(1).indices, True)
@@ -379,7 +378,7 @@ def rollout_block(harness, task, example, arm, verifier, quota):
 
 class SearchSampler:
     def __init__(self, adapter, arm, budget, *, verifier=None, tlc_steps=64):
-        if arm not in (*ARMS[1:], *EXTENSION_ARMS):
+        if arm not in (*ARMS[1:], *EXTENSION_ARMS) or arm == "temperature":
             raise ValueError(f"Unknown SDAR search sampler {arm}")
         if (arm.startswith("vgb_") or arm in VGR_ARMS) and verifier is None:
             raise ValueError(f"{arm} requires a verifier")
@@ -463,12 +462,10 @@ class SearchSampler:
                 block = remdm_block(harness, block, quota, generator)
                 if ledger.remask_steps - before_remasks != quota or adapter.nfe - before_nfe != count + quota:
                     raise RuntimeError("ReMDM remasks or SDAR forwards disagree with the block budget")
-            elif self.arm in ("temperature", "cars"):
-                temperature = TEMPERATURE_ONLY if self.arm == "temperature" else None
-                block = complete_threshold(harness, block, generator, temperature=temperature)
-                if self.arm == "cars":
-                    block = cars_repair(harness, block, self.budget, last_block=harness.end == total,
-                                        temperature=TOKEN_TEMPERATURE)
+            elif self.arm == "cars":
+                block = complete_threshold(harness, block, generator)
+                block = cars_repair(harness, block, self.budget, last_block=harness.end == total,
+                                    temperature=TOKEN_TEMPERATURE)
             else:
                 if quota:
                     navigate = rollout_block if self.arm in VGR_ARMS else walk_block
@@ -501,6 +498,10 @@ class SearchSampler:
 def make_sampler(adapter, arm, budget, *, head_path=None, prm_device="cuda:0", tlc_steps=64):
     if arm == "base":
         return adapter
+    if arm == "temperature":
+        tempered = copy(adapter)
+        tempered.settings = replace(adapter.settings, temperature=TEMPERATURE_ONLY)
+        return tempered
     verifier = None
     if arm == "vgb_head":
         from .sdar_value.train import ValueHead

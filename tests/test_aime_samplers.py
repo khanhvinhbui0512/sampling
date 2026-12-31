@@ -119,6 +119,16 @@ def test_base_is_the_existing_adapter_and_path():
     assert wrapped.stop_token_id == EOS
 
 
+def test_temperature_changes_only_native_token_temperature():
+    base = tiny_adapter(stop_at=7)
+    sampler = make_sampler(base, "temperature", 64)
+    expected = tiny_adapter(stop_at=7)
+    expected.settings = replace(expected.settings, temperature=0.75)
+    assert type(sampler) is type(base) and sampler.settings == expected.settings
+    assert base.settings.temperature == 0.6
+    assert sampler.generate("q", seed=21, max_new_tokens=10) == expected.generate("q", seed=21, max_new_tokens=10)
+
+
 def test_reranking_weights_all_subsets_and_breaks_ties_by_sample_order():
     rows = [
         {"sample_index": 0, "prm_last": 0.8, "correct": True},
@@ -143,7 +153,7 @@ def test_budget_is_proportional_over_rounded_blocks(budget):
     assert allocate_budget([0, 3, 0, 5], budget) == [0, 3 * budget // 8, 0, 5 * budget // 8]
 
 
-@pytest.mark.parametrize("arm", ["tlc", "remdm", "vgb_const", "vgb_mom_const", "temperature", "cars"])
+@pytest.mark.parametrize("arm", ["tlc", "remdm", "vgb_const", "vgb_mom_const", "cars"])
 def test_sampler_ledger_determinism_and_finished_blocks(arm):
     adapter = tiny_adapter()
     sampler = make_sampler(adapter, arm, 64, tlc_steps=4)
